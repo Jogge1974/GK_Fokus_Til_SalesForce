@@ -1,0 +1,95 @@
+%% Datamigrering Fokus/Oracle (Siebel) -> Salesforce (ServiceNext)
+%% Kalla -> bearbetning/matchning -> Salesforce-mal, samt beroendekedjan.
+%% Rendera: npx @mermaid-js/mermaid-cli -i datamapping_flow.mmd -o datamapping_flow.png -b white -w 1800
+flowchart LR
+	%% ---------- KALLOR ----------
+	subgraph SRC["KALLOR"]
+		direction TB
+		ORA["Oracle / Siebel (Fokus)\nSIEBEL.* schema"]
+		DP["Data Platform (dP)\nAzure API Mgmt"]
+	end
+
+	%% ---------- MELLANLAGER ----------
+	SQLITE[("SQLite repos_sf.db3\ntbl_dP_* / tbl_sf_*\ndedup (row-hash), idempotens")]
+
+	%% ---------- BEARBETNING / MATCHNING ----------
+	subgraph WASH["BEARBETNING / TVATT / MATCHNING"]
+		direction TB
+		W1["Kunde: filtrera aktiva (paymentStatus=N)\nberika m. KAM/kostnadsstalle (Oracle)\ngating-regler, kategori-/statusmappning"]
+		W2["Kontakt: split bygg + faktura\nagaruppslag via KAM -> SF User\ndiff-uppdatering"]
+		W3["Bygg: byggkategori NO -> SF-kod\ndedup mot tbl_sf_Bygg"]
+		W4["Avtale: Fag -> BusinessSegment\nSSB-index -> Index, pris-/betalningstyp"]
+		W5["Asset: produktmatchning (Product2)\nkontouppslag, Condition=TG0"]
+		W6["LineItem: produkt+prisbok-matchning\nkoppla asset + location"]
+		W7["Techinfo: matcha AttributeDefinition\nfiltrera tomma"]
+		W8["MaintPlan: RecurrencePattern\nWorkType + ServiceTerritory"]
+	end
+
+	%% ---------- SALESFORCE MAL ----------
+	subgraph SF["SALESFORCE (ServiceNext) - MAL"]
+		direction TB
+		ACC["Account (+ User agare)"]
+		CON["Contact\n+ AccountContactRelation"]
+		LOC["Location\n+ ContactLocation / AssociatedLocation"]
+		SC["ServiceContract\n+ ServiceContractLocationRelation"]
+		AST["Asset (System -> Component)"]
+		CLI["ContractLineItem"]
+		AAT["AssetAttribute\n+ AttributeDefinition"]
+		MP["MaintenancePlan\n+ WorkRule + MaintenanceAsset"]
+	end
+
+	%% ---------- REGISTER / UPPSLAG ----------
+	subgraph LOOK["REGISTER / UPPSLAG"]
+		direction TB
+		P2["Product2 (tbl_sf_Product2)"]
+		PBE["PricebookEntry"]
+		ADEF["AttributeDefinition"]
+		EMP["dP Employee -> SF User"]
+		ST["ServiceTerritory / appsettings.json"]
+	end
+
+	%% ---------- FLODEN: KALLA -> WASH -> MAL ----------
+	DP -->|kund master + adress| W1
+	ORA -->|KAM/kostn/status| W1
+	W1 --> ACC
+	ACC -.->|skriv SF-nyckel tillbaka| DP
+
+	ORA -->|contact_* / billing_*| W2 --> CON
+	ORA -->|S_ADDR_PER bygg| W3 --> LOC
+	ORA -->|S_DOC_AGREE avtal| W4 --> SC
+	ORA -->|S_ASSET system/komp| W5 --> AST
+	ORA -->|S_AGREE_ITEM linjer| W6 --> CLI
+	ORA -->|S_PROD_INT teknisk info| W7 --> AAT
+	ORA -->|S_PM_PLNITM planer| W8 --> MP
+
+	%% ---------- UPPSLAG ----------
+	EMP -.-> W2
+	P2 -.-> W5
+	P2 -.-> W6
+	PBE -.-> W6
+	ADEF -.-> W7
+	ST -.-> W8
+
+	%% ---------- MELLANLAGER ----------
+	WASH <--> SQLITE
+
+	%% ---------- BEROENDEKEDJA (mal -> mal) ----------
+	ACC ==>|konto maste finnas| CON
+	CON ==> LOC ==> SC
+	SC ==>|avtal+bygg| AST
+	AST ==> CLI
+	CLI ==> AAT
+	AAT ==> MP
+
+	%% ---------- STIL ----------
+	classDef src fill:#DAE5CD,stroke:#50B948,color:#1b3d16;
+	classDef wash fill:#B6E4E5,stroke:#009CA6,color:#053b3f;
+	classDef sf fill:#BADAFB,stroke:#009DEA,color:#053a5c;
+	classDef look fill:#E0E1DD,stroke:#8B8D8E,color:#333;
+	classDef store fill:#DFD1A7,stroke:#B9975B,color:#3d2f10;
+
+	class ORA,DP src;
+	class W1,W2,W3,W4,W5,W6,W7,W8 wash;
+	class ACC,CON,LOC,SC,AST,CLI,AAT,MP sf;
+	class P2,PBE,ADEF,EMP,ST look;
+	class SQLITE store;

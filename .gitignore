@@ -1,0 +1,23 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+
+# Visual Studio
+.vs/
+
+# Logs and generated reports
+logs/
+report/
+*.log
+
+# Local databases
+*.db3
+*.sqlite
+
+# Secrets — real config with credentials (use appsettings.example.json as template)
+appsettings.json
+
+# Diagram render tooling
+docs/puppeteer-config.json

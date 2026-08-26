@@ -1,0 +1,21 @@
+flowchart TB
+    subgraph Sources["Kilde- / maalsystemer"]
+        ORA["Oracle / Siebel (Fokus)"]
+        DP["Data Platform (dP) - Azure API Mgmt"]
+        SF["Salesforce (ServiceNext)"]
+    end
+
+    APP["MigrateFokusToSF (VB.NET, .NET 8)"]
+    SQLITE[("SQLite repos_sf.db3 / _prod.db3 - lokalt mellomlager")]
+    CFG["appsettings.json"]
+    LOG["Serilog jobblogger"]
+    AUTH["Microsoft Entra ID (OAuth2)"]
+
+    ORA -- "les (store Siebel-joins)" --> APP
+    DP -- "les / skriv (eksterne IDer tilbake)" --> APP
+    APP -- "opprett / oppdater (Composite REST)" --> SF
+    SF -- "les (SOQL)" --> APP
+    APP <--> SQLITE
+    CFG --> APP
+    APP --> LOG
+    AUTH -. tokens .-> APP

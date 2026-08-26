@@ -1,0 +1,96 @@
+<svg viewBox="0 0 820 660" xmlns="http://www.w3.org/2000/svg" font-family="ui-sans-serif, system-ui, sans-serif">
+  <title>Eier-resolusjon v2</title>
+  <desc>KAM i tbl_sf_user gir eier; ellers fallback: Oracle-avtaleeier, dP-prosjektleder, dP-workorder-eier, til slutt dummy. Alle kandidater må finnes i tbl_sf_user.</desc>
+  <defs>
+    <marker id="arw2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="var(--text, #47505e)"/>
+    </marker>
+  </defs>
+  <style>
+    .box  { fill: var(--node, #eef1f6); stroke: var(--nodeb, #9aa7b8); stroke-width: 1.4; }
+    .dec  { fill: var(--dec, #e6edf6); stroke: var(--decb, #6b83a3); stroke-width: 1.4; }
+    .todo { fill: var(--new, #fbeecb); stroke: var(--newb, #d29a2b); stroke-width: 1.6; }
+    .win  { fill: var(--win, #e2f1e7); stroke: var(--winb, #4a9d63); stroke-width: 1.4; }
+    .keep { fill: var(--keep, #e9ebef); stroke: var(--keepb, #8a94a3); stroke-width: 1.4; }
+    .t    { fill: var(--text, #1f2733); font-size: 13px; }
+    .tb   { fill: var(--text, #1f2733); font-size: 13px; font-weight: 600; }
+    .sm   { fill: var(--muted, #55606f); font-size: 11px; }
+    .edge { stroke: var(--text, #47505e); stroke-width: 1.4; fill: none; }
+  </style>
+
+  <!-- spine edges -->
+  <path class="edge" d="M250,70  L250,104" marker-end="url(#arw2)"/>
+  <path class="edge" d="M250,150 L250,184" marker-end="url(#arw2)"/>
+  <path class="edge" d="M250,230 L250,288" marker-end="url(#arw2)"/>
+  <path class="edge" d="M250,334 L250,368" marker-end="url(#arw2)"/>
+  <path class="edge" d="M250,414 L250,448" marker-end="url(#arw2)"/>
+  <path class="edge" d="M250,494 L250,528" marker-end="url(#arw2)"/>
+
+  <!-- Nei labels -->
+  <text class="sm" x="258" y="262">Nei</text>
+  <text class="sm" x="258" y="358">Nei</text>
+  <text class="sm" x="258" y="438">Nei</text>
+  <text class="sm" x="258" y="518">Nei</text>
+
+  <!-- branch edges -->
+  <path class="edge" d="M380,207 L470,207" marker-end="url(#arw2)"/>
+  <path class="edge" d="M380,311 L470,311" marker-end="url(#arw2)"/>
+  <path class="edge" d="M380,391 L470,391" marker-end="url(#arw2)"/>
+  <path class="edge" d="M380,471 L470,471" marker-end="url(#arw2)"/>
+  <text class="sm" x="414" y="200">Ja</text>
+  <text class="sm" x="414" y="304">Ja</text>
+  <text class="sm" x="414" y="384">Ja</text>
+  <text class="sm" x="414" y="464">Ja</text>
+
+  <!-- fallback bracket -->
+  <text class="sm" x="70" y="388" transform="rotate(-90 70 388)" text-anchor="middle">FALLBACK — må finnes i tbl_sf_user</text>
+
+  <!-- spine nodes -->
+  <rect class="box" x="120" y="24"  width="260" height="46" rx="9"/>
+  <text class="tb" x="250" y="52" text-anchor="middle">Kunde trenger eier</text>
+
+  <rect class="box" x="120" y="104" width="260" height="46" rx="9"/>
+  <text class="t" x="250" y="132" text-anchor="middle">Hent KAM fra Fokus (Oracle)</text>
+
+  <rect class="dec" x="120" y="184" width="260" height="46" rx="9"/>
+  <text class="t" x="250" y="212" text-anchor="middle">KAM finnes i tbl_sf_user?</text>
+
+  <text class="sm" x="250" y="264" text-anchor="middle">Nei (inkl. _EXP/SADMIN) → finn gyldig ansatt i tbl_sf_user:</text>
+
+  <rect class="dec" x="120" y="288" width="260" height="46" rx="9"/>
+  <text class="tb" x="250" y="310" text-anchor="middle">Oracle-avtale: avtaleeier</text>
+  <text class="sm" x="250" y="325" text-anchor="middle">KAM1, ellers KAM2 (steg 1b)</text>
+
+  <rect class="dec" x="120" y="368" width="260" height="46" rx="9"/>
+  <text class="t" x="250" y="390" text-anchor="middle">dP-prosjekt: prosjektleder</text>
+  <text class="sm" x="250" y="405" text-anchor="middle">projectManagerEmployeeNr</text>
+
+  <rect class="dec" x="120" y="448" width="260" height="46" rx="9"/>
+  <text class="t" x="250" y="476" text-anchor="middle">dP-workorder: eier</text>
+
+  <rect class="keep" x="120" y="528" width="260" height="46" rx="9"/>
+  <text class="tb" x="250" y="550" text-anchor="middle">Dummy: GK Koordinator</text>
+  <text class="sm" x="250" y="565" text-anchor="middle">eneste utvei</text>
+
+  <!-- terminals -->
+  <rect class="win" x="470" y="184" width="300" height="46" rx="9"/>
+  <text class="tb" x="620" y="206" text-anchor="middle">Eier = KAM</text>
+  <text class="sm" x="620" y="221" text-anchor="middle">alt ok</text>
+
+  <rect class="win" x="470" y="288" width="300" height="46" rx="9"/>
+  <text class="tb" x="620" y="316" text-anchor="middle">Eier = avtaleeier</text>
+
+  <rect class="win" x="470" y="368" width="300" height="46" rx="9"/>
+  <text class="tb" x="620" y="396" text-anchor="middle">Eier = prosjektleder</text>
+
+  <rect class="win" x="470" y="448" width="300" height="46" rx="9"/>
+  <text class="tb" x="620" y="476" text-anchor="middle">Eier = workorder-eier</text>
+
+  <!-- legend -->
+  <rect class="win"  x="120" y="606" width="16" height="16" rx="3"/>
+  <text class="sm" x="142" y="619">Eier løst</text>
+  <rect class="todo" x="240" y="606" width="16" height="16" rx="3"/>
+  <text class="sm" x="262" y="619">Må avklares</text>
+  <rect class="keep" x="380" y="606" width="16" height="16" rx="3"/>
+  <text class="sm" x="402" y="619">Siste utvei</text>
+</svg>
