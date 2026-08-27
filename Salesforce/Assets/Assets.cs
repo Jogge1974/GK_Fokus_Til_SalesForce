@@ -569,10 +569,11 @@ WHERE Name like @Name
                 b.bygg_sf_id,
                 b.errmsg,
                 b.ExternalID__c,
-                b.accountid from tbl_sf_bygg b, tbl_sf_avtale a 
-            where a.AccountId = b.accountid 
-              and a.CostCenterId__c = '" + dep + @"' 
-              AND b.accountid IS NOT NULL  
+                b.accountid 
+            from tbl_sf_bygg b
+            join tbl_sf_avtale a on a.AccountId = b.accountid 
+            where a.CostCenterId__c = '" + dep + @"' 
+              AND b.accountid IS NOT NULL 
               AND b.bygg_sf_id IS NOT NULL";
 
             using (var cmd = new SqlCommand(sql, conn))
@@ -907,17 +908,21 @@ WHERE Name like @Name
                         {
                             if (env == "PROD")
                             {
-                                accountid = "001Sh00000g69YPIAY";
+                                accountid = "001Sh00000g69YPIAY"; 
                                 accountOrg = "000000001";
                                 accountNo = "555666777";
                                 accountName = "Building Asset Owner";
                             }
                             else
                             {
-                                accountid = "001UB00000XSQ7rYAH";
+                                accountid = "001Sh00000g69YPIAY";
                                 accountOrg = "000000001";
                                 accountNo = "555666777";
-                                accountName = "Building Asset Owner";
+                                accountName = "Dummy kunde";
+                                //accountid = "001UB00000XSQ7rYAH";
+                                //accountOrg = "000000001";
+                                //accountNo = "555666777";
+                                //accountName = "Building Asset Owner";
                             }
                         }
                         else

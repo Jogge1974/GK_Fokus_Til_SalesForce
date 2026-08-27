@@ -18,7 +18,9 @@ namespace MigrateFokusToSF
                                    // Under-jobb – brukes kun når Job = "fixjobs" (ReportDpOwnerCase, MigrateToSql, FixContact,
                                    // FixBuilding, FixUAT, FixContactPhone, FixAssets, DeleteWO, FixPrivKunde, Prod2Test,GetByggContactIdAndAvtaleID)
             string subjob = "FixContact";
+            
             string Env = "TEST"; // PROD
+            string dep = AppConfig.DefaultDepartmentId;
 
             // === Keys ===
             var keys = dpUtil.Main2("test");
@@ -131,7 +133,6 @@ namespace MigrateFokusToSF
                     case "Avtale": // -- Oppretter avtaler ++
                         {
                             // 0. Henter alle prosjekter fra dP til LocaldP
-                            string dep = AppConfig.DefaultDepartmentId;
                             int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
                             // 1. Contacts
                             // 2. Contacts <->  Accounts
@@ -144,10 +145,10 @@ namespace MigrateFokusToSF
                             // 9. ContractLineItems
                             // 10. Maintplant
                             string jobId = $"Avtaler-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            LogHelper.WriteLine("Starter jobb");
-                            GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
-                            LogHelper.WriteLine("Ferdig jobb");
+                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            //LogHelper.WriteLine("Starter jobb");
+                            //GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
+                            //LogHelper.WriteLine("Ferdig jobb");
 
                             // Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
@@ -169,20 +170,20 @@ namespace MigrateFokusToSF
                             Serilog.Log.CloseAndFlush();
                             AttSync.SyncAllAttributeDefinitions(token, conn, url, ocpkey);
 
-                            jobId = $"Techinfo-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            LogHelper.WriteLine("Starter jobb");
-                            Attribute.ProcessSfComponentsTechInfo(conn, connection, token, ocpkey, url);
-                            LogHelper.WriteLine("Ferdig jobb");
+                            //jobId = $"Techinfo-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            //LogHelper.WriteLine("Starter jobb");
+                            //Attribute.ProcessSfComponentsTechInfo(conn, connection, token, ocpkey, url);
+                            //LogHelper.WriteLine("Ferdig jobb");
 
-                            // Viktig for å flushe logger
-                            Serilog.Log.CloseAndFlush();
+                            //// Viktig for å flushe logger
+                            //Serilog.Log.CloseAndFlush();
 
-                            jobId = $"ValidateLineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            LogHelper.WriteLine("Starter jobb");
-                            CheckAndValidate.CheckUpdateSFLineitems(conn, connection, token, dep, ocpkey, url);
-                            LogHelper.WriteLine("Ferdig jobb");
+                            //jobId = $"ValidateLineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            //LogHelper.WriteLine("Starter jobb");
+                            //CheckAndValidate.CheckUpdateSFLineitems(conn, connection, token, dep, ocpkey, url);
+                            //LogHelper.WriteLine("Ferdig jobb");
 
                             // Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
@@ -297,7 +298,6 @@ namespace MigrateFokusToSF
 
                     case "AvtaleReport": // -- Kun rapport: teller kildedata for Avtale-løpet, oppretter ingenting
                         {
-                            string dep = AppConfig.DefaultDepartmentId;
                             string jobId = $"AvtaleReport-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             AvtaleReport.RunAvtaleReport(connection, dep);
@@ -307,7 +307,6 @@ namespace MigrateFokusToSF
 
                     case "ProsjektReport": // -- Kun rapport: teller prosjekter/arbeidsordrer pr. type, oppretter ingenting
                         {
-                            string dep = AppConfig.DefaultDepartmentId;
                             string jobId = $"ProsjektReport-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             // Oppdater lokalt mellomlager først for ferske tall (skriver kun til lokal SQLite, ikke Salesforce)
@@ -428,8 +427,8 @@ namespace MigrateFokusToSF
 
                                 case "FixContact":
                                     {
-                                        IEnumerable<string> dep = new[] { AppConfig.DefaultDepartmentId };
-                                        SalesforceContactModule.LookUpContacts(token, url, ocpkey, dep, connection, conn);
+                                        IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
+                                        SalesforceContactModule.LookUpContacts(token, url, ocpkey, deps, connection, conn);
                                         break;
                                     }
 
@@ -447,8 +446,8 @@ namespace MigrateFokusToSF
 
                                 case "FixContactPhone":
                                     {
-                                        IEnumerable<string> dep = new[] { AppConfig.DefaultDepartmentId };
-                                        ContactRela.FixContactPhone(token, url, ocpkey, conn, connection, dep);
+                                        IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
+                                        ContactRela.FixContactPhone(token, url, ocpkey, conn, connection, deps);
                                         break;
                                     }
 

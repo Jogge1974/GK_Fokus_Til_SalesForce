@@ -102,6 +102,7 @@ namespace MigrateFokusToSF
             response.EnsureSuccessStatusCode();
 
             string json = await response.Content.ReadAsStringAsync();
+
             var data = JArray.Parse(json);
             msFetch += sw.ElapsedMilliseconds;
             sw.Restart();
@@ -112,7 +113,6 @@ namespace MigrateFokusToSF
 
                 foreach (JObject p in data)
                 {
-
                     var row = dt.NewRow();
                     row["projectId"] = (p["projectId"]?.ToString()) ?? (object)DBNull.Value;
                     row["name"] = (p["name"]?.ToString()) ?? (object)DBNull.Value;

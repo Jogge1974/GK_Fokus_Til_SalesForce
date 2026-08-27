@@ -110,7 +110,6 @@ namespace MigrateFokusToSF
     /// </summary>
         public static string SqlServerConnectionString(string env)
         {
-            env = "PROD";
             var s = Settings()["SqlServer"];
             if (s is null)
                 throw new Exception("Mangler 'SqlServer'-seksjon i appsettings.json");
