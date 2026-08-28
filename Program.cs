@@ -146,12 +146,12 @@ namespace MigrateFokusToSF
                             // 9. ContractLineItems
                             // 10. Maintplant
                             string jobId = $"Avtaler-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            LogHelper.WriteLine("Starter jobb");
-                            GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
-                            LogHelper.WriteLine("Ferdig jobb");
+                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            //LogHelper.WriteLine("Starter jobb");
+                            //GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
+                            //LogHelper.WriteLine("Ferdig jobb");
 
-                            //// Viktig for å flushe logger
+                            // Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
                             jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
@@ -252,8 +252,8 @@ namespace MigrateFokusToSF
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             LogHelper.WriteLine("Starter jobb");
                             // Prosjekter + arbeidsordrer prestages for eier-fallback (steg 2/3: prosjektleder-ansattnr).
-                            int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
-                            string Antall2 = Projects.GetAllDPWorkOrders(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn);
+                            //int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+                            //string Antall2 = Projects.GetAllDPWorkOrders(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn);
                             // Kunde-info leses alltid fra dP PROD (kilde); skrives til Env sitt dP (mål).
                             if (Env == "TEST")
                             {

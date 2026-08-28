@@ -1,3 +1,8 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic.CompilerServices;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -6,11 +11,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic.CompilerServices;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
+using static MigrateFokusToSF.MaintPlanType;
 
 namespace MigrateFokusToSF
 {
@@ -1266,6 +1267,38 @@ WHERE Name like @Name
                     else
                     {
                         LogHelper.WriteLine(" Exists.");
+
+                        // Ska vi uppdatera AccountId?
+                        // Kolla om Dummykunde är satt till AccountId och ändra om det finns en befintlig
+
+                        if (!string.IsNullOrEmpty(sf_system.asset_sf_id))
+                        {
+                            const string dummyAccountId = "001Sh00000g69YPIAY";
+                            string currentAccountId = GetSalesforceAssetAccountId(
+                                sf_system.asset_sf_id, sf_token, ocpKey, compositeUrl);
+
+                            if (string.IsNullOrEmpty(currentAccountId) ||
+                                string.Equals(currentAccountId, dummyAccountId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                string patchError = PatchSalesforceAssetAccountId(
+                                    sf_system.asset_sf_id, accountid, sf_token, ocpKey, compositeUrl);
+
+                                if (string.IsNullOrEmpty(patchError))
+                                {
+                                    UpdateLocalAssetAccountId(conn, sf_system.asset_id, accountid);
+                                    sf_system.AccountId = accountid;
+                                    LogHelper.WriteLine($"Oppdatert Asset={sf_system.asset_sf_id}: AccountId {currentAccountId ?? "null"} -> {accountid}");
+                                }
+                                else
+                                {
+                                    sf_system.errmsg = patchError;
+                                    result.Failed.Add(sf_system);
+                                    LogHelper.WriteLine($"Feil ved oppdatering av Asset={sf_system.asset_sf_id}: {patchError}");
+                                    continue;
+                                }
+                            }
+                        }
+
                         // LogHelper.WriteLine(" Exists.")
                         string asset_sf_id = sf_system.asset_sf_id;
                         result.Existing.Add(new AssetRecord2()
@@ -1474,6 +1507,84 @@ WHERE Name like @Name
             }
 
             return null;
+        }
+
+        private static string GetSalesforceAssetAccountId(string salesforceAssetId, string token, string ocpKey, string apiUrl)
+        {
+            string escapedId = salesforceAssetId.Replace("'", "\\'");
+            string soql = $"SELECT Id, AccountId FROM Asset WHERE Id = '{escapedId}' LIMIT 1";
+            string url = $"{apiUrl.TrimEnd('/')}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+
+                var response = client.GetAsync(url).GetAwaiter().GetResult();
+                response.EnsureSuccessStatusCode();
+                var root = JObject.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                var record = root["records"]?.FirstOrDefault();
+                if (record is null)
+                    throw new InvalidOperationException($"Asset {salesforceAssetId} finnes ikke i Salesforce.");
+
+                return record["AccountId"]?.Type == JTokenType.Null
+                    ? null
+                    : record["AccountId"]?.ToString();
+            }
+        }
+
+        private static string PatchSalesforceAssetAccountId(string salesforceAssetId, string accountId, string token, string ocpKey, string apiUrl)
+        {
+            if (string.IsNullOrWhiteSpace(accountId))
+                return "Nytt AccountId er tomt.";
+
+            var request = new
+            {
+                allOrNone = true,
+                compositeRequest = new[]
+                {
+                    new
+                    {
+                        method = "PATCH",
+                        url = $"/services/data/v62.0/sobjects/Asset/{salesforceAssetId}",
+                        referenceId = "patchAssetAccount",
+                        body = new { AccountId = accountId }
+                    }
+                }
+            };
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+                var content = new StringContent(JsonConvert.SerializeObject(request), Encoding.UTF8, "application/json");
+                var response = client.PostAsync($"{apiUrl.TrimEnd('/')}/salesforce/v1/composite", content).GetAwaiter().GetResult();
+                string responseText = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                if (!response.IsSuccessStatusCode)
+                    return $"HTTP {(int)response.StatusCode}: {responseText}";
+
+                var parsed = ParseCompositeResponse(responseText);
+                var item = parsed?.FirstOrDefault();
+                if (item is not null && item.httpStatusCode >= 200 && item.httpStatusCode < 300)
+                    return null;
+
+                return item is null
+                    ? "Salesforce returnerte ingen compositeResponse. " + responseText
+                    : GetBodyError(item.body) ?? $"HTTP {item.httpStatusCode}: {item.body}";
+            }
+        }
+
+        private static void UpdateLocalAssetAccountId(SqlConnection conn, string assetId, string accountId)
+        {
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE tbl_sf_asset SET AccountId = @AccountId WHERE asset_id = @asset_id";
+                cmd.Parameters.AddWithValue("@AccountId", accountId);
+                cmd.Parameters.AddWithValue("@asset_id", assetId);
+                if (cmd.ExecuteNonQuery() != 1)
+                    throw new InvalidOperationException($"Kunne ikke oppdatere lokal Asset med asset_id={assetId}.");
+            }
         }
         #endregion
 

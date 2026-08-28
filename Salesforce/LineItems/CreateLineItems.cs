@@ -1102,7 +1102,7 @@ WHEN NOT MATCHED THEN INSERT (
                 }
                 else
                 {
-                    compositeBody = new JObject(new JProperty("allOrNone", true), new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", "PATCH"), new JProperty("url", $"/services/data/v62.0/sobjects/ContractLineItem/{id}"), new JProperty("referenceId", "updateCLI"), new JProperty("body", new JObject(new JProperty("Quantity", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", costPrice), new JProperty("Product2Id", productid)))))));
+                    compositeBody = new JObject(new JProperty("allOrNone", true), new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", "PATCH"), new JProperty("url", $"/services/data/v62.0/sobjects/ContractLineItem/{id}"), new JProperty("referenceId", "updateCLI"), new JProperty("body", new JObject(new JProperty("Quantity", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", costPrice)))))));
                 }
 
 
@@ -1171,7 +1171,7 @@ WHEN NOT MATCHED THEN INSERT (
                 }
                 var prodId = GetSFProduct2Id(prodName2, token, ocpkey, apiurl);
                 Debug.Print($"LineItem: {ln.T13Name}|{ln.Prod_Catg_CD}|{cost.T13Name} -> ({cost.T13Name}|{ln.Prod_Catg_CD}) {prodName2} {prodId.Id} ");
-                bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)cost.QTY_REQ, (decimal)cost.totalcost, (decimal)cost.costprassignment, prodId.Id, true);
+                bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)cost.QTY_REQ, (decimal)cost.totalcost, (decimal)cost.costprassignment, prodId.Id, false);
                 return report;
             }
 
