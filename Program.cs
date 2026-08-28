@@ -16,9 +16,10 @@ namespace MigrateFokusToSF
             // Hovedjobb – én av: Avtale, Assets, Techvask, Kunde, Prosjekt, AvtaleReport, ProsjektReport, fixjobs
             string Job = "Avtale"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / "Prosjekt" / ...
                                    // Under-jobb – brukes kun når Job = "fixjobs" (ReportDpOwnerCase, MigrateToSql, FixContact,
-                                   // FixBuilding, FixUAT, FixContactPhone, FixAssets, DeleteWO, FixPrivKunde, Prod2Test,GetByggContactIdAndAvtaleID)
-            string subjob = "FixContact";
-            
+                                   // FixBuilding, FixUAT, FixContactPhone, FixAssets, DeleteWO, FixPrivKunde, Prod2Test,
+                                   // GetByggContactIdAndAvtaleID, SyncContractStartDates)
+            string subjob = "SyncServiceContractStartDates";   //SyncServiceContractStartDates   SyncWorkOrderStartDates
+
             string Env = "TEST"; // PROD
             string dep = AppConfig.DefaultDepartmentId;
 
@@ -133,7 +134,7 @@ namespace MigrateFokusToSF
                     case "Avtale": // -- Oppretter avtaler ++
                         {
                             // 0. Henter alle prosjekter fra dP til LocaldP
-                            int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+                            //int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
                             // 1. Contacts
                             // 2. Contacts <->  Accounts
                             // 3. Bygg
@@ -145,12 +146,12 @@ namespace MigrateFokusToSF
                             // 9. ContractLineItems
                             // 10. Maintplant
                             string jobId = $"Avtaler-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            //LogHelper.WriteLine("Starter jobb");
-                            //GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
-                            //LogHelper.WriteLine("Ferdig jobb");
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
+                            LogHelper.WriteLine("Ferdig jobb");
 
-                            // Viktig for å flushe logger
+                            //// Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
                             jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
@@ -166,9 +167,9 @@ namespace MigrateFokusToSF
                             ContractLineItems.UpdateSfLineItems(conn, connection, ocpkey, url, dep, () => MigrateAccount.GetSalesforceTokenProd());
                             LogHelper.WriteLine("Ferdig jobb");
 
-                            // Viktig for å flushe logger
-                            Serilog.Log.CloseAndFlush();
-                            AttSync.SyncAllAttributeDefinitions(token, conn, url, ocpkey);
+                            //// Viktig for å flushe logger
+                            //Serilog.Log.CloseAndFlush();
+                            //AttSync.SyncAllAttributeDefinitions(token, conn, url, ocpkey);
 
                             //jobId = $"Techinfo-{DateTime.Now:yyyyMMdd-HHmmss}";
                             //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
@@ -188,13 +189,13 @@ namespace MigrateFokusToSF
                             // Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
 
-                            jobId = $"MaintPlan-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            LogHelper.WriteLine("Starter jobb");
-                            // Service-territorie pr. avdeling/miljø leses fra appsettings.json
-                            string ServiceTerritoryId = AppConfig.ServiceTerritoryId(dep, Env);
-                            MaintPlanType.CreateAllMainPlans(connection, dep, conn, token, url, ocpkey, Env, ServiceTerritoryId);
-                            LogHelper.WriteLine("Ferdig jobb");
+                            //jobId = $"MaintPlan-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            //LogHelper.WriteLine("Starter jobb");
+                            //// Service-territorie pr. avdeling/miljø leses fra appsettings.json
+                            //string ServiceTerritoryId = AppConfig.ServiceTerritoryId(dep, Env);
+                            //MaintPlanType.CreateAllMainPlans(connection, dep, conn, token, url, ocpkey, Env, ServiceTerritoryId);
+                            //LogHelper.WriteLine("Ferdig jobb");
 
                             // Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
@@ -520,6 +521,37 @@ namespace MigrateFokusToSF
                                         break;
                                     }
 
+                                case "SyncServiceContractStartDates":
+                                    {
+                                        int companyId = 210;
+                                        string jobId = $"FixJobs-ContractStartDates-{DateTime.Now:yyyyMMdd-HHmmss}";
+                                        LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                                        LogHelper.WriteLine("Starter jobb - sammenligner avtalenes StartDate i Salesforce og dP");
+
+                                        //Borde ju vara synkat
+                                        Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+
+                                        ContractStartDateSync.Run(conn, token, url, ocpkey, companyId);
+                                        LogHelper.WriteLine("Ferdig jobb");
+                                        Serilog.Log.CloseAndFlush();
+                                        break;
+                                    }
+
+                                case "SyncWorkOrderStartDates":    //Entrepriser
+                                    {
+                                        int companyId = 210;
+                                        string jobId = $"FixJobs-WorkOrderStartDates-{DateTime.Now:yyyyMMdd-HHmmss}";
+                                        LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                                        LogHelper.WriteLine("Starter jobb - sammenligner avtalenes StartDate i Salesforce og dP");
+
+                                        //Borde ju vara synkat
+                                        //Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+
+                                        ContractStartDateSync.RunWorkOrders(conn, token, url, ocpkey, companyId);
+                                        LogHelper.WriteLine("Ferdig jobb");
+                                        Serilog.Log.CloseAndFlush();
+                                        break;
+                                    }
                             }
 
                             break;

@@ -40,6 +40,7 @@ namespace MigrateFokusToSF
             // allDepartments=True (brukt av prestage) henter ALLE avdelinger – dropper dept-filteret.
             // Eksisterende kallere (allDepartments=False) beholder dept-avgrensningen uendret.
             string deptClause = "";
+
             if (!allDepartments)
             {
                 deptClause = "AND T36.DEPT_NUM in (" + BuildOracleInList(depList) + ")";
@@ -1500,6 +1501,126 @@ ORDER BY T16.PROD_CATG_CD";
                 {
                     Action = "PATCH(composite)",
                     ServiceContractId = serviceContractId,
+                    HttpStatus = r0.GetProperty("httpStatusCode").GetInt32(),
+                    ReferenceId = r0.GetProperty("referenceId").GetString(),
+                    UpdatedFields = body,
+                    RawResponse = json
+                };
+
+                // If r0.GetProperty("body").TryGetProperty("errorCode", Nothing) Then
+                // result.Errors =
+                // r0.GetProperty("body").
+                // GetProperty("errors").ToString()
+                // End If
+
+                var bodyElement = r0.GetProperty("body");
+
+                if (bodyElement.ValueKind == JsonValueKind.Array)
+                {
+
+                    // Salesforce returnerer feil som array
+                    var errors = new List<string>();
+
+                    foreach (var Err2 in bodyElement.EnumerateArray())
+                    {
+
+                        string message = "";
+                        string errorCode = "";
+
+                        JsonElement argvalue = default;
+                        if (Err2.TryGetProperty("message", out argvalue))
+                        {
+                            message = Err2.GetProperty("message").GetString();
+                        }
+
+                        JsonElement argvalue1 = default;
+                        if (Err2.TryGetProperty("errorCode", out argvalue1))
+                        {
+                            errorCode = Err2.GetProperty("errorCode").GetString();
+                            LogHelper.WriteLine(payload);
+                        }
+
+                        errors.Add($"{errorCode}: {message}");
+
+                    }
+
+                    result.Errors = string.Join(" | ", errors);
+                }
+
+                else if (bodyElement.ValueKind == JsonValueKind.Object)
+                {
+
+                    // Success response
+                    JsonElement argvalue2 = default;
+                    if (bodyElement.TryGetProperty("errors", out argvalue2))
+                    {
+                        result.Errors = bodyElement.GetProperty("errors").ToString();
+                    }
+
+                }
+
+
+                return result;
+
+            }
+
+        }
+
+        public static SfServiceContractUpdateResult UpdateSfWorkOrderCompositeAsync(string accessToken, string workOrderId, string apiurl, string ocpkey, Dictionary<string, object> fields, string apiVersion = "62.0", bool allOrNone = false)
+        {
+
+            string compositeUrl = $"{apiurl}/salesforce/v1/composite";
+
+            string[] allowed = new[] { "StartDate" };   //Kan endast uppdatera StartDate på WorkOrder via composite nu. Vill du ha fler - lägg till properties i listan
+
+            // Filtrer whitelist
+            var body = new Dictionary<string, object>();
+
+            foreach (var key in allowed)
+            {
+                if (fields.ContainsKey(key))
+                {
+                    body[key] = fields[key];
+                }
+            }
+
+            if (body.Count == 0)
+            {
+                throw new Exception("Ingen gyldige felter å oppdatere.");
+            }
+
+            string payload = JsonSerializer.Serialize(new
+            {
+                allOrNone,
+                compositeRequest = new[] {
+            new
+                    {
+                @method = "PATCH",
+                referenceId = "patchSC",
+                url = $"/services/data/v{apiVersion}/sobjects/WorkOrder/{workOrderId}",
+                body
+            }
+        }
+            });
+
+            using (var client = new HttpClient())
+            {
+
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+                client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+                // client.DefaultRequestHeaders.Add("Accept", "application/json")
+
+                var response = client.PostAsync(compositeUrl, new StringContent(payload, Encoding.UTF8, "application/json")).GetAwaiter().GetResult();
+
+                string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                var doc = JsonDocument.Parse(json);
+
+                var r0 = doc.RootElement.GetProperty("compositeResponse")[0];
+
+                var result = new SfServiceContractUpdateResult()
+                {
+                    Action = "PATCH(composite)",
+                    ServiceContractId = workOrderId,
                     HttpStatus = r0.GetProperty("httpStatusCode").GetInt32(),
                     ReferenceId = r0.GetProperty("referenceId").GetString(),
                     UpdatedFields = body,

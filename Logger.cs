@@ -26,7 +26,7 @@ namespace MigrateFokusToSF
 
             string logPath = ReportDirectory;
 
-            string template = "{Timestamp:HH:mm:ss} [{Level}] [Job:{JobId}] {Message}{NewLine}{Exception}";
+            string template = "{Timestamp:HH:mm:ss} {Message}{NewLine}{Exception}";
 
             return new LoggerConfiguration().MinimumLevel.Debug().Enrich.WithProperty("JobId", jobId).WriteTo.Console(outputTemplate: template).WriteTo.File(path: System.IO.Path.Combine(logPath, $"job-{jobId}.log"), outputTemplate: template, rollingInterval: RollingInterval.Day).CreateLogger();
 
