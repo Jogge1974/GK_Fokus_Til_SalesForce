@@ -12,6 +12,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using static MigrateFokusToSF.MaintPlanType;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace MigrateFokusToSF
 {
@@ -576,6 +577,7 @@ WHERE Name like @Name
             where a.CostCenterId__c = '" + dep + @"' 
               AND b.accountid IS NOT NULL 
               AND b.bygg_sf_id IS NOT NULL";
+            //AND avtaleid = '1-CIWN1L'
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -945,7 +947,7 @@ WHERE Name like @Name
                         }
                         else
                         {
-                            accountid = "001UB00000XSQ7rYAH";
+                            accountid = "001Sh00000g69YPIAY";  //001UB00000XSQ7rYAH
                             accountOrg = "000000001";
                             accountNo = "555666777";
                             accountName = "Building Asset Owner";
@@ -966,7 +968,7 @@ WHERE Name like @Name
                         }
                         else if (accountid == "001Sh00000g69YPIAY" & env == "TEST")
                         {
-                            accountid = "001UB00000bj79nYAA";
+                            //accountid = "001UB00000bj79nYAA";
 
                         }
                     }

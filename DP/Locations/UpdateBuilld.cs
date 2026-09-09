@@ -30,6 +30,7 @@ namespace MigrateFokusToSF
         {
 
             string query = "SELECT * FROM tbl_sf_Bygg WHERE bygg_sf_id is not null order by streetName";
+            //string query = "SELECT * FROM tbl_sf_Bygg WHERE bygg_sf_id is not null and StreetName like 'Kamomillgatan%' order by streetName";
 
             var cmd = conn.CreateCommand();
             cmd.CommandText = query;
@@ -377,16 +378,14 @@ WHEN NOT MATCHED THEN INSERT ({insertColumns}) VALUES ({sourceValues});";
                     if (doc.RootElement.ValueKind == JsonValueKind.Array)
                     {
                         var result2 = new List<JsonElement>();
+                        var fields = new HashSet<string>();
                         foreach (var element in doc.RootElement.EnumerateArray())
                         {
                             result2.Add(element.Clone());
+                            //ExtractFieldNames(element, "", fields);
                             cnt += 1;
                         }
 
-                        var fields = new HashSet<string>();
-
-                        foreach (var element in doc.RootElement.EnumerateArray())
-                            ExtractFieldNames(element, "", fields);
                         // CreateTable(dbpath, "tbl_dP_Bygg", fields)
                         // InsertRows(dbpath, "tbl_dP_Bygg", result2, fields)
                         UpsertBuildingRows(conn, result2);
@@ -398,7 +397,7 @@ WHEN NOT MATCHED THEN INSERT ({insertColumns}) VALUES ({sourceValues});";
                         string tokenHeader = response.Headers.GetValues("continuationToken").FirstOrDefault();
                         requestUri = $"{baseUri}&continuationToken={tokenHeader}";
 
-                        LogHelper.WriteLine($"{cnt} : {tokenHeader}");
+                        LogHelper.WriteLine($"{cnt}");
                     }
                     else
                     {
@@ -535,18 +534,20 @@ WHERE
             }
 
         }
-        public static void SyncBygg(SqlConnection conn, string ocpkey, string token, string url)
+        public static void SyncBygg(SqlConnection conn, string ocpkey, string token, string url, string env)
         {
+            // Uppdaterar tbl_dP_Bygg med nya Bygg som kommit in till Dataplattformen
             GetAllDPBuildings(ocpkey, token, url, conn);
-            UpdateDP_ByggSystemID(conn, token);
+            // Uppdaterar SystemIdReferenser i Dataplattformen
+            UpdateDP_ByggSystemID(ocpkey, token, url, conn, env);
         }
 
-        public static void UpdateDP_ByggSystemID(SqlConnection conn, string token)
+        public static void UpdateDP_ByggSystemID(string ocpKey, string token, string url, SqlConnection conn, string env, string companyId = "210")
         {
 
             // --- tilsvarer PowerShell ---
-            var prodkeys = dpUtil.Main2("prod");
-            string url = "https://gk-api.azure-api.net";
+            var prodkeys = dpUtil.Main2(env);
+            //string url = "https://gk-api.azure-api.net";
 
             string ocpkey = prodkeys.FirstOrDefault(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
             var customerConfig = new OAuthConfig()
@@ -909,18 +910,23 @@ WHERE
             try
             {
                 // Finn URL fra keys (customer_put)
-                var lv_url = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "customer_put", false));
+                //var lv_url = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "customer_put", false));
+                var lv_url = p_keys.FirstOrDefault(x => ((dynamic)x).KeyName == "customer_put");
 
                 // Finn OCP key
-                var ocp = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "OcpApimSubscriptionKey", false));
+                //var ocp = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "OcpApimSubscriptionKey", false));
+                var opc = p_keys.FirstOrDefault(x => ((dynamic)x).KeyName == "OcpApimSubscriptionKey");
 
-                if (lv_url is null || ocp is null)
+                // Finn URL fra keys (building_put)
+                var building_url = p_keys.FirstOrDefault(x => ((dynamic)x).KeyName == "building_put");
+
+                if (lv_url is null || opc is null || building_url is null)
                 {
-                    throw new Exception("Mangler required keys (customer_put / OcpApimSubscriptionKey)");
+                    throw new Exception("Mangler required keys (customer_put / OcpApimSubscriptionKey / building_put)");
                 }
 
-                string url = "https://gk-api.azure-api.net/buildingdataplatform/v1/Buildings/Upsert";
-                string ocpKey = Conversions.ToString(((dynamic)ocp).keyvalue);
+                string ocpKey = Conversions.ToString(((dynamic)opc).KeyValue);
+                string url = Conversions.ToString(((dynamic)building_url).KeyValue);
 
                 using (var client = new HttpClient())
                 {

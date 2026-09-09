@@ -95,6 +95,7 @@ FROM tbl_sf_asset
 WHERE Type__c = 'Component'
   and asset_sf_id is not null
 ORDER BY ParentID, Name";
+            //and asset_id = '1-3GK6OU'
 
             var result = new List<SfComponent>();
 
@@ -674,7 +675,7 @@ VALUES
 
                     if (string.IsNullOrWhiteSpace(row.desc) || row.desc.Trim().ToLower() == "blank")
                     {
-                        continue;
+                        //continue;
                     }
 
                     if (existing.ContainsKey(row.row_id) && !string.IsNullOrWhiteSpace(existing[row.row_id]))

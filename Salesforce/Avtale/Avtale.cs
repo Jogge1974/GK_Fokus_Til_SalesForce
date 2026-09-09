@@ -204,7 +204,7 @@ namespace MigrateFokusToSF
                             OrderNumber__c = b.PO_NUM.Replace("2-", ""),
                             ErrMsg = null,
                             ContractID = existing.ContractID,
-                            StartDate = existing.StartDate,
+                            StartDate = dp is not null && !string.IsNullOrEmpty(dp.DateFrom) ? DateTime.Parse(dp.DateFrom).ToString("yyyy-MM-dd") : existing.StartDate,
                             Term = existing.Term
                         };
                         if (dp is not null)

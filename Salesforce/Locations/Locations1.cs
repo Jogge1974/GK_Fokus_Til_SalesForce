@@ -1,3 +1,8 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic.CompilerServices;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -7,11 +12,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic.CompilerServices;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
+using static MigrateFokusToSF.FixTest;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace MigrateFokusToSF
 {
@@ -48,6 +50,7 @@ namespace MigrateFokusToSF
             public decimal? Longitude { get; set; }
 
             public int? AntallSystem { get; set; }
+            public DateTime? Created { get; set; }
             public DateTime? CreateSystem { get; set; }
             public string ByggAlias { get; set; }
 
@@ -888,6 +891,63 @@ namespace MigrateFokusToSF
 
         }
 
+        public static List<ByggDto> GetByggNOfromOracleForAktiveAvtaler(OracleConnection connection)
+        {
+
+            var result = new List<ByggDto>();
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = @"SELECT distinct
+                                    A.ADDR                AS ByggAddr,   
+                                    A.CITY                AS ByggCity,   
+                                    A.ZIPCODE             AS ByggZipcode,
+                                    A.COUNTY              AS ByggCounty,
+                                    A.COUNTRY             AS ByggCountry,
+                                    A.GEOCD_VALID_FLG     AS ByggGeo,
+                                    A.DESCRIPTOR          AS Notater,
+                                    A.ROW_ID              AS BYGG_ROW_ID,
+                                    A.LATITUDE,
+                                    A.LONGITUDE,
+                                    A.X_GK_ADDR_ALIAS     AS ByggAlias,
+                                    A.LAST_UPD,
+                                    A.CREATED,
+                                    A.LAST_UPD_BY
+                                    FROM SIEBEL.s_doc_agree D
+                                    JOIN SIEBEL.S_ADDR_PER A on d.ship_to_addr_id = A.row_id
+                                    WHERE D.BU_ID = '1-1SUL'
+                                    AND UPPER(d.stat_cd) = 'ACTIVE'
+                                    ORDER BY A.ADDR";
+
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+                    {
+                        var bygg = new ByggDto()
+                        {
+                            ByggAddr = reader["byggaddr"].ToString(),
+                            ByggCity = reader["byggcity"].ToString(),
+                            ByggZipcode = reader["byggzipcode"].ToString(),
+                            ByggCountry = reader["byggcountry"].ToString(),
+                            ByggCountryCode = GetByggCountryCode(reader["byggcountry"].ToString()),
+                            //ByggKategori = reader["Byggkategori"].ToString(),
+                            ByggRowId = reader["BYGG_ROW_ID"].ToString(),
+                            //FP_RowId = reader["FP_ROW_ID"].ToString(),
+                            //FP_Reskontro = reader["FP_Reskontro"].ToString(),
+                            Latitude = reader["LATITUDE"] is DBNull ? default : (decimal?)reader["LATITUDE"],
+                            Longitude = reader["LONGITUDE"] is DBNull ? default : (decimal?)reader["LONGITUDE"],
+                            Created = reader["CREATED"] is DBNull ? default : (DateTime?)reader["CREATED"]
+                        };
+
+                        result.Add(bygg);
+                    }
+
+                }
+            }
+            return result;
+        }
+
         private readonly static HttpClient client = new HttpClient();
         public async static Task<bool> CheckLocationType(string apiUrl, string sfToken, string ocpKey, string locationId, string expectedLocationType)
         {
@@ -1166,11 +1226,45 @@ namespace MigrateFokusToSF
         private static bool ShouldCreateBygg(SqlConnection conn, string rowId)
         {
 
-            string sql = "SELECT TOP (1) bygg_sf_id FROM tbl_sf_Bygg WHERE bygg_row_id = @rowid";
+            string sql = $"SELECT TOP (1) bygg_sf_id FROM tbl_sf_Bygg WHERE bygg_row_id = '{(string.IsNullOrEmpty(rowId) ? global::System.DBNull.Value : rowId)}'";
 
             using (var cmd = new SqlCommand(sql, conn))
             {
-                cmd.Parameters.AddWithValue("@rowid", string.IsNullOrEmpty(rowId) ? global::System.DBNull.Value : rowId);
+                var result = cmd.ExecuteScalar();
+
+                // Hvis bygget ikke finnes → skal opprettes
+                if (result is null || ReferenceEquals(result, DBNull.Value))
+                {
+                    return true;
+                }
+
+                string sfId = result.ToString();
+
+                // Hvis tom eller ikke starter med 131 → skal opprettes
+                if (string.IsNullOrEmpty(sfId) || !sfId.StartsWith("131"))
+                {
+                    return true;
+                }
+
+                // Starter med 131 → skal IKKE opprettes
+                return false;
+
+            }
+        }
+
+        private static bool ShouldCreateBygg2(SqlConnection conn, ByggDto sfRow)
+        {
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"SELECT TOP(1) bygg_sf_id
+                                    FROM tbl_sf_Bygg
+                                    WHERE bygg_sf_id = @bygg_sf_id
+                                       OR(@StreetAddress IS NOT NULL AND concat(@StreetAddress, '|', @City) = concat(StreetName, '|', City))
+                                    ORDER BY CASE WHEN bygg_sf_id = @bygg_sf_id THEN 0 ELSE 1 END";
+                cmd.Parameters.AddWithValue("@bygg_sf_id", sfRow.ByggRowId);
+                cmd.Parameters.AddWithValue("@StreetAddress", DbValue(sfRow.ByggAddr));
+                cmd.Parameters.AddWithValue("@City", DbValue(sfRow.ByggCity));
 
                 var result = cmd.ExecuteScalar();
 
@@ -1193,6 +1287,7 @@ namespace MigrateFokusToSF
 
             }
         }
+
         public static object fixBuilding(SqlConnection sqliteConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl)
         {
             var byggliste = GetByggNOfromOracle(oracleConn);
@@ -1223,6 +1318,7 @@ namespace MigrateFokusToSF
 
             return default;
         }
+
         public static List<SfContactModule.SfResult> RunByggSyncAsync(SqlConnection sqliteConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl, Domain.Models.AvtaleRow rad)
         {
 
@@ -1349,6 +1445,61 @@ namespace MigrateFokusToSF
                         Bygget.Add(ByggData.ByggSfId.ToString());
                         SyncBatchAsync(sqliteConn, Bygget, sfToken, ocpKey, envurl);
                     }
+                }
+            }
+
+            // LogHelper.WriteLine("Sync ferdig.")
+            return byggeneRes;
+        }
+        public static List<SfContactModule.SfResult> RunByggSync_Oppdater_Savnede_Bygg(SqlConnection sqlConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl)
+        {
+
+            var byggeneRes = new List<SfContactModule.SfResult>();
+
+            // LogHelper.WriteLine("Henter bygg fra Oracle...")
+            List<ByggDto> byggliste = GetByggNOfromOracleForAktiveAvtaler(oracleConn);
+            
+            // Loghel.WriteLine("Henter accounts/kunder fra SQL Server tbl_sf_accounts...")
+            List<localAccount.SfAccountLocal> accounts = localAccount.GetAccountsByIdPrefix(sqlConn, "001");
+
+            // LogHelper.WriteLine($"Antall accounts: {accounts.Count}")
+
+            // Lag rask lookup
+            Dictionary<string, localAccount.SfAccountLocal> accountLookup = accounts.Where(a => !string.IsNullOrEmpty(a.CustomerID__c)).ToDictionary(a => a.CustomerID__c);
+
+            // LogHelper.WriteLine("Starter sync...")
+
+            foreach (var bygg in byggliste)
+            {
+                var ByggRes = new SfContactModule.SfResult();
+
+                if (ShouldCreateBygg2(sqlConn, bygg))
+                {
+                    //Leta upp account/kunde
+                    localAccount.SfAccountLocal account = null;
+                    if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                    {
+                        account = accountLookup[bygg.FP_Reskontro];
+                    }
+
+                    //var svar = UpdateSfByggAsync(sqlConn, new List<ByggDto>() { bygg }, account, sfToken, ocpKey, envurl);
+                    //ByggRes.SfId = svar[0].ByggSfID;
+                    //byggeneRes.Add(ByggRes);
+                    LogHelper.WriteLine($"{bygg.ByggAddr}, {bygg.ByggCity}, {bygg.ByggRowId} kommer uppdateras. {bygg.ByggSfId}");
+                }
+                else
+                {
+                    //var Bygget = new List<string>();
+                    //var ByggData = GetByggRecord(sqlConn, bygg.ByggRowId);
+                    //Bygget.Add(ByggData.ByggSfId.ToString());
+                    //ByggRes.SfId = ByggData.ByggSfId;
+                    //byggeneRes.Add(ByggRes);
+                    //SyncBatchAsync(sqlConn, Bygget, sfToken, ocpKey, envurl);
+                    byggeneRes.Add(new SfContactModule.SfResult()
+                    {
+                        SfId = $"{bygg.ByggAddr}, {bygg.ByggCity}",
+                        ErrorMsg = ""
+                    });
                 }
             }
 
@@ -1550,6 +1701,13 @@ namespace MigrateFokusToSF
 
             }
             return byggene;
+        }
+
+        private static object DbValue(object value)
+        {
+            return value is null || value is string text && string.IsNullOrWhiteSpace(text)
+                ? DBNull.Value
+                : value;
         }
 
 

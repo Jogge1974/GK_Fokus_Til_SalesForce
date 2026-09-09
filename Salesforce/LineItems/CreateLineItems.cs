@@ -1,3 +1,8 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -5,11 +10,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace MigrateFokusToSF
 {
@@ -174,6 +178,46 @@ namespace MigrateFokusToSF
 
             return results;
         }
+
+        public static SfContractLineItemRow GetSfContractLineItem(SqlConnection conn, string lnRowId)
+        {
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT * FROM tbl_sf_ContractLineItems WHERE LN_ROW_ID = @LN_ROW_ID";
+                cmd.Parameters.AddWithValue("@LN_ROW_ID", lnRowId);
+
+                using (var reader = cmd.ExecuteReader())
+                {
+                    if (reader.Read())
+                    {
+                        return new SfContractLineItemRow()
+                        {
+                            LN_ROW_ID = GetString(reader, "LN_ROW_ID"),
+                            PROD_INT_ID = GetString(reader, "PROD_INT_ID"),
+                            OWNER_ASSET_NUM = GetString(reader, "OWNER_ASSET_NUM"),
+                            PART_NUM = GetString(reader, "PART_NUM"),
+                            T13NAME = GetString(reader, "T13NAME"),
+                            MAPPED_TO = GetString(reader, "MAPPED_TO"),
+                            ERRORMSG = GetString(reader, "ERRORMSG"),
+                            COST = GetDecimalNullable(reader, "COST"),
+                            QTY = GetIntNullable(reader, "QTY"),
+                            DOC_AGREE_ID = GetString(reader, "DOC_AGREE_ID"),
+                            PROD_CATG_CD = GetString(reader, "PROD_CATG_CD"),
+                            PER_ADDR_ID = GetString(reader, "PER_ADDR_ID"),
+                            LineItemID = GetString(reader, "LineItemID"),
+                            pricebookentryId = GetString(reader, "pricebookentryId"),
+                            prodid = GetString(reader, "prodid"),
+                            locationid = GetString(reader, "locationid"),
+                            contractid = GetString(reader, "contractid"),
+                            assetid = GetString(reader, "assetid")
+                        };
+                    }
+                }
+            }
+
+            return null;
+        }
+
 
         public static List<SiebelAgreementItemCostRow> GetSiebelAgreementItemsCost(OracleConnection connection, IEnumerable<string> parAgreeItemIds)
         {
@@ -474,6 +518,7 @@ WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "'";
+                //cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "' and avtaleId='1-I8TVE2'";
 
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -713,58 +758,11 @@ WHEN NOT MATCHED THEN INSERT (
                     start = DateTime.UtcNow;
                 }
                 LogHelper.WriteLine($"Contract: {ln2}/{tot2} -  {contract.name} {contract.OrderNumber__c}");
-                // LogHelper.WriteLine($"Contract: {contract.name} {contract.OrderNumber__c}")
-                // If contract.ContractID = "810Sh000007JjOnIAK" Then
-                var contractReport = ProcessContract(conn, oracleConn, token, contract, ocpkey, apiurl);
-                // LogHelper.WriteLine(DumpObjectAligned(contractReport))
-                // For Each rad As ContractLineItemReport In contractReport
-                // LogHelper.WriteLine(DumpObjectAligned(rad))
-                // Next
-                var lines = DumpListAsAlignedTable(contractReport);
+                List<ContractLineItemReport> contractReport = ProcessContract(conn, oracleConn, token, contract, ocpkey, apiurl);
                 int ln = 0;
                 foreach (var line in contractReport)
                 {
-                    ln += 1;
-                    // LogHelper.WriteLine($"  -- {ln.ToString("00")} - {line.lv1_fabric} - {line.lv1_prodcat} - {line.lv2_name} - [{line.lv2_desc}] - {line.errmsg}")
-                    // LogHelper.WriteLine(
-                    // $"  -- {ln.ToString("00"),-3} " &
-                    // $"{line.lv1_name,-45} | " &
-                    // $"{line.lv1_ponum,-10 } | " &
-                    // $"{line.lv1_partno,-22} | " &
-                    // $"{line.lv1_prodcat,-20} | " &
-                    // $"{line.lv1_fabric,-25} | " &
-                    // $"{line.lv2_name,-25} | " &
-                    // $"{line.lv2_cost,8} | " &
-                    // $"{line.lv2_qty,5} | " &
-                    // $"{line.lv2_totcost,8} | " &
-                    // $"[{line.lv2_desc,-60}] | " &
-                    // $"{line.status,-20} | " &
-                    // $"{line.errmsg} |"
-                    // )
-                    int wName = Math.Max(10, contractReport.Max(x => LenSafe(x.lv1_name)));
-                    int wPo = Math.Max(8, contractReport.Max(x => LenSafe(x.lv1_ponum)));
-                    int wPart = Math.Max(10, contractReport.Max(x => LenSafe(x.lv1_partno)));
-                    int wProd = Math.Max(10, contractReport.Max(x => LenSafe(x.lv1_prodcat)));
-                    int wFabric = Math.Max(10, contractReport.Max(x => LenSafe(x.lv1_fabric)));
-                    int wLv2 = Math.Max(10, contractReport.Max(x => LenSafe(x.lv2_name)));
-                    int wDesc = Math.Max(20, contractReport.Max(x => LenSafe(x.lv2_desc)));
-                    int wStatus = Math.Max(10, contractReport.Max(x => LenSafe(x.status)));
-                    LogHelper.WriteLine($"  -- {ln:00} " + $"{(line.lv1_name ?? "").ToString().PadRight(wName)} | " + $"{(line.lv1_ponum ?? "").ToString().PadRight(wPo)} | " + $"{(line.lv1_partno ?? "").ToString().PadRight(wPart)} | " + $"{(line.lv1_prodcat ?? "").ToString().PadRight(wProd)} | " + $"{(line.lv1_fabric ?? "").ToString().PadRight(wFabric)} | " + $"{(line.lv2_name ?? "").ToString().PadRight(wLv2)} | " + $"{line.lv2_cost,10:N2} | " + $"{line.lv2_qty,5:N0} | " + $"{line.lv2_totcost,12:N2} | " + $"[{(line.lv2_desc ?? "").ToString().PadRight(wDesc)}] | " + $"{(line.status ?? "").ToString().PadRight(wStatus)} | " + $"{line.errmsg}");
-                    // .lv1_asset = ln.ASSET_ID,
-                    // .lv1_id = ln.LN_ROW_ID,
-                    // .lv1_name = ln.T13Name,
-                    // .lv1_partno = ln.T13Type,
-                    // .lv1_ponum = ln.OWNER_ASSET_NUM,
-                    // .lv1_prodcat = ln.Prod_Catg_CD,
-                    // .lv1_fabric = ln.FABRIC_CD,
-                    // .lv2_cost = cost.totalcost,
-                    // .lv2_qty = cost.QTY_REQ,
-                    // .lv2_totcost = cost.totalcost,
-                    // .lv2_id = cost.ROW_ID,
-                    // .lv2_name = cost.T13Name,
-                    // .lv2_ordrenr = cost.PO_NUM
-
-
+                    LogHelper.WriteLine($"- {line.lv1_name} | {line.lv2_name} | {(string.IsNullOrEmpty(line.errmsg) ? " OK" : line.errmsg)}");
                 }
                 report.AddRange(contractReport);
                 // End If
@@ -774,6 +772,70 @@ WHEN NOT MATCHED THEN INSERT (
             ExportReport(report);
 
         }
+        public static void PatchSfLineItems(SqlConnection conn, OracleConnection oracleConn, string ocpkey, string apiurl, string dep, Func<string> getToken)
+        {
+
+            string token = getToken();
+            var start = DateTime.UtcNow;
+
+            var report = new List<ContractLineItemReport>();
+            List<SfAvtaleRecord> contracts = GetAllSfAvtaleRecords(conn, dep);
+            int ln2 = 0;
+            int tot2 = contracts.Count;
+            foreach (var contract in contracts.OrderBy(x => x.name))
+            {
+                ln2 += 1;
+                if (DateTime.UtcNow - start > TimeSpan.FromSeconds(3590d))
+                {
+                    token = getToken();
+                    start = DateTime.UtcNow;
+                }
+
+                if (contract.avtaleid == "1-3GK6QJ")
+                {
+                    token = token;
+                }
+
+                List<SiebelAgreementItemRow> lineItems = GetSiebelAgreementItems(contract.avtaleid, oracleConn);
+
+                if (lineItems.Count == 0)
+                {
+                    report.Add(new ContractLineItemReport()
+                    {
+                        avtale = contract.name,
+                        ordrenr = contract.OrderNumber__c,
+                        costcenter = contract.CostCenterId__c,
+                        status = "No match i Fokus"
+                    });
+                    LogHelper.WriteLine($"Contract: {ln2}/{tot2} -  {contract.name} {contract.OrderNumber__c} - Inga avtalslinjer");
+                    continue;
+                }
+
+                foreach (SiebelAgreementItemRow lineItem in lineItems)
+                {
+                    SfContractLineItemRow sfLineItem = GetSfContractLineItem(conn, lineItem.LN_ROW_ID);
+
+                    if (sfLineItem != null)
+                    {
+                        string assetId = GetSfAssetRecord(conn, lineItem.ASSET_ID).asset_sf_id;
+                        var bodyData = new Dictionary<string, object>
+                        {
+                            { "AssetId", assetId }
+                        };
+
+                        string res = PostUpdateServiceContractLineItem(token, ocpkey, apiurl, sfLineItem.LineItemID, bodyData);
+                    }
+                    else
+                    {
+                        LogHelper.WriteLine($"Contract: {contract.name} {contract.OrderNumber__c} - Avtalslinje {lineItem.LN_ROW_ID} finns inte i Salesforce");
+                        continue;
+                    }
+                }
+
+
+            }
+        }
+
         public static List<string> DumpListAsAlignedTable<T>(List<T> list)
         {
             var result = new List<string>();
@@ -1045,7 +1107,7 @@ WHEN NOT MATCHED THEN INSERT (
                 // 1 SOQL QUERY
                 // ---------------------------------
 
-                string soql = $"SELECT Quantity,UnitPrice,CostPrice__c,Product2Id FROM ContractLineItem WHERE Id='{id}'";
+                string soql = $"SELECT Quantity,UnitPrice,CostPrice__c,Product2Id,ActualQuantity__c,ActualCost__c FROM ContractLineItem WHERE Id='{id}'";
 
                 string url = $"{apiUrl}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
 
@@ -1071,6 +1133,8 @@ WHEN NOT MATCHED THEN INSERT (
                 decimal sfQuantity = rec["Quantity"].ToObject<decimal>();
                 decimal sfUnitPrice = rec["UnitPrice"].ToObject<decimal>();
                 decimal sfCostPrice = rec["CostPrice__c"].ToObject<decimal>();
+                //decimal sfActualQuantity = rec["ActualQuantity__c"].ToObject<decimal>();
+                //decimal sfActualCost = rec["ActualCost__c"].ToObject<decimal>();
                 string sfProduct = rec["Product2Id"].ToObject<string>();
 
                 // ---------------------------------
@@ -1085,6 +1149,7 @@ WHEN NOT MATCHED THEN INSERT (
                 }
 
 
+                //else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice && sfActualQuantity == quantity && sfActualCost == costPrice)
                 else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice)
                 {
 
@@ -1102,7 +1167,26 @@ WHEN NOT MATCHED THEN INSERT (
                 }
                 else
                 {
-                    compositeBody = new JObject(new JProperty("allOrNone", true), new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", "PATCH"), new JProperty("url", $"/services/data/v62.0/sobjects/ContractLineItem/{id}"), new JProperty("referenceId", "updateCLI"), new JProperty("body", new JObject(new JProperty("Quantity", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", costPrice)))))));
+                    compositeBody = new JObject(
+                                             new JProperty("allOrNone", true)
+                                             , new JProperty("compositeRequest" , new JArray(
+                                                                    new JObject(
+                                                                            new JProperty("method", "PATCH")
+                                                                            , new JProperty("url", $"/services/data/v62.0/sobjects/ContractLineItem/{id}")
+                                                                            , new JProperty("referenceId", "updateCLI")
+                                                                            , new JProperty("body"
+                                                                            , new JObject(
+                                                                                      new JProperty("Quantity", quantity)
+                                                                                      //, new JProperty("ActualQuantity__c", quantity)
+                                                                                      , new JProperty("UnitPrice", unitPrice)
+                                                                                      , new JProperty("CostPrice__c", costPrice)
+                                                                                      //, new JProperty("ActualCost__c", costPrice)
+                                                                             )
+                                                                     )
+                                                                    )
+                                                               )
+                                                )
+                                             ); 
                 }
 
 
@@ -1463,6 +1547,7 @@ WHEN NOT MATCHED THEN INSERT (
         private static SfPostResult PostServiceContractLineItem(string token, string serviceContractId, string pricebookEntryId, int? quantity, decimal? unitPrice, decimal? listPrice, string description, string assetId, string locationId, string ocpkey, string apiurl)
         {
 
+            //var body = new JObject(new JProperty("ServiceContractId", serviceContractId), new JProperty("PricebookEntryId", pricebookEntryId), new JProperty("Quantity", quantity), new JProperty("ActualQuantity__c", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", listPrice), new JProperty("ActualCost__c", listPrice), new JProperty("Description", description), new JProperty("AssetId", assetId), new JProperty("LocationId", locationId));
             var body = new JObject(new JProperty("ServiceContractId", serviceContractId), new JProperty("PricebookEntryId", pricebookEntryId), new JProperty("Quantity", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", listPrice), new JProperty("Description", description), new JProperty("AssetId", assetId), new JProperty("LocationId", locationId));
 
             var composite = new JObject(new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", "POST"), new JProperty("url", "/services/data/v62.0/sobjects/ContractLineItem"), new JProperty("referenceId", "newLineItem"), new JProperty("body", body)))));
@@ -1534,6 +1619,78 @@ WHEN NOT MATCHED THEN INSERT (
             }
 
         }
+        private static string PostUpdateServiceContractLineItem(string token, string ocpkey, string apiUrl, string contractLineItemId, Dictionary<string, object> bodyData)
+        {
+            // Bygga body från Dictionary
+            var body = new JObject();
+            foreach (var kvp in bodyData)
+            {
+                body[kvp.Key] = kvp.Value != null ? JToken.FromObject(kvp.Value) : null;
+            }
+
+            try
+            {
+                using (var client = new HttpClient())
+                {
+
+                    client.DefaultRequestHeaders.Clear();
+                    client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+                    client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+                    string sfUrl = $"/services/data/v62.0/sobjects/ContractLineItem/{contractLineItemId}";
+
+                    string @method = "PATCH";
+
+                    string referenceId = "updateContractLineItem";
+
+                    var compositeBody = new JObject(new JProperty("allOrNone", false), new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", @method), new JProperty("url", sfUrl), new JProperty("referenceId", referenceId), new JProperty("body", body)))));
+
+                    var compositeContent = new StringContent(compositeBody.ToString(Formatting.None), Encoding.UTF8, "application/json");
+
+                    var response = client.PostAsync($"{apiUrl}/salesforce/v1/composite", compositeContent).GetAwaiter().GetResult();
+
+                    string responseText = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        return $"ERROR: {responseText}";
+                    }
+
+                    var root = JObject.Parse(responseText);
+                    var comp = root["compositeResponse"]?[0];
+
+                    if (comp is null)
+                    {
+                        return $"ERROR: Missing compositeResponse: {responseText}";
+                    }
+
+                    var status = comp["httpStatusCode"]?.Value<int>();
+
+                    if (((status.HasValue ? status.Value >= 200 : (bool?)null) is var arg1 && arg1.HasValue && !arg1.Value ? false : !((status.HasValue ? status.Value < 300 : (bool?)null) is { } arg2) ? null : arg2 ? arg1 : false) == true)
+                    {
+                        return "OK";
+                    }
+
+                    return "OK";
+                }
+            }
+
+            catch (System.Net.WebException ex)
+            {
+                LogHelper.WriteLine(ex.Message);
+                return ex.Message;
+            }
+
+            catch (Exception ex)
+            {
+                LogHelper.WriteLine(ex.ToString());
+                return ex.Message;
+            }
+
+
+
+        }
+
         public class SfPostResult
         {
             public int HttpStatusCode { get; set; }

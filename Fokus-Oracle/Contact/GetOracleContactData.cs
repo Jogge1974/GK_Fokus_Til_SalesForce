@@ -16,6 +16,8 @@ using Microsoft.VisualBasic.CompilerServices;
 using static MigrateFokusToSF.SfContactModule;
 using Newtonsoft.Json.Linq;
 using Oracle.ManagedDataAccess.Client;
+using Microsoft.IdentityModel.Tokens.Experimental;
+using static MigrateFokusToSF.Avtale;
 
 namespace MigrateFokusToSF
 {
@@ -201,6 +203,7 @@ namespace MigrateFokusToSF
        AND ((T44.TEST_AGREE_FLG = 'N') AND (T44.CONTRACT_FLG = 'N'))
        order by T36.DEPT_NUM,T44.NAME
 ";
+            //AND T44.ROW_ID = '1-6W1VXR'
 
             using (var cmd = new OracleCommand(sql, connection))
             {
@@ -779,7 +782,7 @@ namespace MigrateFokusToSF
             int nr = 0;
             int tot = avtaler.Count;
 
-            foreach (var rad in avtaler)
+            foreach (AvtaleRow rad in avtaler)
             {
                 nr += 1;
                 if (rad.AvtaleNavn == "BIOS, Serviceavtale" || rad.AvtaleNavn == "Havnelageret, serviceavtale")
@@ -832,10 +835,6 @@ namespace MigrateFokusToSF
                     Avtale.SaveSfAvtaleRecord(conn, @record).GetAwaiter().GetResult();
                     continue;
                 }
-
-
-
-
 
                 // 🔹 Finn eksisterende kontakter (lokal DB)
                 Domain.Models.SfContactRow existingContact = null;
@@ -1032,7 +1031,7 @@ namespace MigrateFokusToSF
 
                         }
                     }
-                    var avtaleUpdate = GetAvtalerNOfromOracleByAvtaleId(oracleConn, rad.AVTALEID);
+                    List<AvtaleRow> avtaleUpdate = GetAvtalerNOfromOracleByAvtaleId(oracleConn, rad.AVTALEID);
 
                     var FagMap = new Dictionary<string, string>() { { "Automatikk", "BuildingAutomation" }, { "Energi", "BuildingAutomation" }, { "Ventilasjon", "Ventilation" }, { "Rondering", "Ventilation" }, { "Vann", "Pipes" }, { "Varme", "Pipes" }, { "Elektro", "Electro" }, { "Kjøling", "Cooling" } };
 
@@ -1089,31 +1088,47 @@ namespace MigrateFokusToSF
                     // {"StartDate", CDate(avtaleUpdate(0).KONTRAKT_DT).ToString("yyyy-MM-dd")},
                     // {"LastPriceAdjustmentDate__c",
                     // CDate(avtaleUpdate(0).EFF_DATE).ToString("yyyy-MM-dd")}
-                    if (SfDateOrNothing(avtaleUpdate[0].KONTRAKT_DT) is null)
-                    {
-                        LogHelper.WriteLine("  -- Kontraktdato er null {");
-                    }
-                    else
-                    {
-                        LogHelper.WriteLine($"  -- Kontraktdato er {SfDateOrNothing(avtaleUpdate[0].KONTRAKT_DT)}.");
-                    }
 
                     // --- 4️⃣ First update ---
-                    var fields1 = new Dictionary<string, object>() { { "ContactId", ContactID }, { "BusinessSegment__c", buseg?.ToString() }, { "Term", 360 }, { "StartDate", SfDateOrNothing(avtaleUpdate[0].KONTRAKT_DT) }, { "ContractType__c", "Service Contract" }, { "InvoicingMethod__c", PriceType }, { "OrderNumber__c", avtaleUpdate[0].PO_NUM.Replace("2-", "") }, { "PaymentMethod__c", bettype }, { "InvoiceFrequency__c", avtaleUpdate[0].AntFakturaer.ToString() }, { "CustomerReference__c", avtaleUpdate[0].FPReferanse }, { "Description", mergedText }, { "LastPriceAdjustmentDate__c", SfDateOrNothing(avtaleUpdate[0].EFF_DATE) } };
-                    // 
-                    var svar1 = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, apiurl, ocpkey, fields1, allOrNone: true);
+                    string upd1 = "";
 
-                    if (svar1.HttpStatus.ToString() == "400")
+                    //StartDato ska hæntes fra Dataplattformen
+                    List <DpProject> dpProjects = GetDpProjects(conn, rad.PO_NUM.Replace("2-", ""), rad.GK_SELSKAP);
+                    if (dpProjects.Count > 1)
                     {
-                        LogHelper.WriteLine($"  -- Update1: {svar1.HttpStatus} - {svar1.RawResponse}");
+                        LogHelper.WriteLine($"  -- For mange Dataplattformprosjekter er funnet for Avtale {avtaleUpdate[0].AVTALEID}, {avtaleUpdate[0].AvtaleNavn}. Ingen Update 4 genomført.");
+                    }
+                    else if (dpProjects.Count == 0)
+                    {
+                        LogHelper.WriteLine($"  -- ⚠️ Ingen DpProject funnet for Avtale {avtaleUpdate[0].AVTALEID}, {avtaleUpdate[0].AvtaleNavn}. Ingen Update 4 genomført.");
                     }
                     else
                     {
-                        LogHelper.WriteLine($"  -- Update1: {svar1.HttpStatus} - Ok");
+                        string startDato = SfDateOrNothing(dpProjects.First().DateFrom);
+                        if (string.IsNullOrEmpty(startDato))
+                        {
+                            LogHelper.WriteLine("  -- Kontraktdato er null {");
+                        }
+                        else
+                        {
+                            LogHelper.WriteLine($"  -- Kontraktdato er {startDato}.");
+                        }
+
+                        var fields1 = new Dictionary<string, object>() { { "Name", rad.AvtaleNavn }, { "ContactId", ContactID }, { "BusinessSegment__c", buseg?.ToString() }, { "Term", 360 }, { "StartDate", startDato }, { "ContractType__c", "Service Contract" }, { "InvoicingMethod__c", PriceType }, { "OrderNumber__c", avtaleUpdate[0].PO_NUM.Replace("2-", "") }, { "PaymentMethod__c", bettype }, { "InvoiceFrequency__c", avtaleUpdate[0].AntFakturaer.ToString() }, { "CustomerReference__c", avtaleUpdate[0].FPReferanse }, { "Description", mergedText }, { "LastPriceAdjustmentDate__c", SfDateOrNothing(avtaleUpdate[0].EFF_DATE) } };
+                        // 
+                        var svar1 = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, apiurl, ocpkey, fields1, allOrNone: true);
+
+                        if (svar1.HttpStatus.ToString() == "400")
+                        {
+                            LogHelper.WriteLine($"  -- Update1: {svar1.HttpStatus} - {svar1.RawResponse}");
+                        }
+                        else
+                        {
+                            LogHelper.WriteLine($"  -- Update1: {svar1.HttpStatus} - Ok");
+                        }
+
+                        upd1 = svar1.HttpStatus.ToString() + " - " + svar1.ReferenceId;
                     }
-
-                    string upd1 = svar1.HttpStatus.ToString() + " - " + svar1.ReferenceId;
-
 
                     // --- 5️⃣ Second update ---
                     var fields2 = new Dictionary<string, object>() { { "DeliveryTerms__c", avtaleUpdate[0].levbet?.ToString() }, { "Location__c", LocationId } };
@@ -1293,6 +1308,73 @@ namespace MigrateFokusToSF
                 // rp.Add(ln)
             }
         }
+
+        private static List<DpProject> GetDpProjects(SqlConnection conn, string projectId, string companyId)
+        {
+            List<DpProject> projects = new List<DpProject>();   
+
+            string sql = $"SELECT * FROM tbl_dp_projects WHERE projectId = '{projectId}' AND companyId = '{companyId}'";
+
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    if (!reader.Read())
+                    {
+                        return null;
+                    }
+
+                    projects.Add(new DpProject()
+                    {
+                        ProjectId = GetSafeString(reader, "projectId"),
+                        Name = GetSafeString(reader, "name"),
+                        Type = GetSafeString(reader, "type"),
+                        ParentProjectId = GetSafeString(reader, "parentProjectId"),
+                        CostCentreId = GetSafeString(reader, "costCentreId"),
+                        Category1Id = GetSafeString(reader, "category1Id"),
+                        ProductType = GetSafeString(reader, "productType"),
+                        CompanyId = GetSafeString(reader, "companyId"),
+                        ProjectManagerEmployeeNr = GetSafeString(reader, "projectManagerEmployeeNr"),
+                        SellerId = GetSafeString(reader, "sellerId"),
+                        ProjectDurationCreatedAt = GetSafeString(reader, "projectDuration_createdAt"),
+                        DateFrom = GetSafeString(reader, "dateFrom"),
+                        DateTo = GetSafeString(reader, "dateTo"),
+                        CompletedDate = GetSafeString(reader, "completedDate"),
+                        CustomerInfoId = GetSafeString(reader, "customerInfoId"),
+                        CustomerReference = GetSafeString(reader, "customerReference"),
+                        Status = GetSafeString(reader, "status"),
+                        BuildingId = GetSafeString(reader, "buildingId")
+                    });
+
+                    return projects;
+
+                }
+            }
+
+        }
+
+        private static string GetSafeString(SqlDataReader reader, string columnName)
+        {
+
+            int ordinal = reader.GetOrdinal(columnName);
+
+            if (reader.IsDBNull(ordinal))
+            {
+                return null;
+            }
+
+            string value = reader.GetString(ordinal).Trim();
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            return value;
+
+        }
+
         public class AvtaleUpdateLog
         {
             public string Avtale { get; set; }
@@ -1451,7 +1533,7 @@ ORDER BY T16.PROD_CATG_CD";
 
             string compositeUrl = $"{apiurl}/salesforce/v1/composite";
 
-            string[] allowed = new[] { "ContactId", "StartDate", "BusinessSegment__c", "ContractType__c", "InvoicingMethod__c", "PaymentMethod__c", "CustomerReference__c", "InvoiceFrequency__c", "DeliveryTerms__c", "PriceAdjustmentShare__c", "Index__c", "Description", "LastPriceAdjustmentDate__c", "Term", "OrderNumber__c", "Location__c", "SpecialTerms" };
+            string[] allowed = new[] { "Name", "ContactId", "StartDate", "BusinessSegment__c", "ContractType__c", "InvoicingMethod__c", "PaymentMethod__c", "CustomerReference__c", "InvoiceFrequency__c", "DeliveryTerms__c", "PriceAdjustmentShare__c", "Index__c", "Description", "LastPriceAdjustmentDate__c", "Term", "OrderNumber__c", "Location__c", "SpecialTerms" };
 
             // Filtrer whitelist
             var body = new Dictionary<string, object>();
