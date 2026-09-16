@@ -227,6 +227,163 @@ SELECT @@ROWCOUNT;";
             return saved;
         }
 
+        public async static Task<int> GetDpProjectsToLocalAsync_CostCenter(SqlConnection conn, string token, string baseUrl, string costCenterId, string projectId = null)
+        {
+
+            var client = new HttpClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", "6a375ff4e6fa4a6483275c44bfbdf04b");
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            string baseUri = $"{baseUrl.TrimEnd('/')}/projectdataplatform/v1/Projects";
+            string uri = baseUri;
+
+            if (!string.IsNullOrEmpty(projectId))
+            {
+                uri += $"?ProjectId={projectId}";
+            }
+
+            string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id" };
+            var dt = new DataTable("dp_projects_staging");
+            foreach (var col in cols)
+                dt.Columns.Add(col, typeof(string));
+            object fmtDate(DateTime? d) => d.HasValue ? d.Value.ToString("yyyy-MM-dd HH:mm:ss") : global::System.DBNull.Value;
+
+            long msFetch = 0L;
+            var sw = Stopwatch.StartNew();
+            int page = 0;
+
+            LogHelper.WriteLine("GetDpProjectsToLocalAsync: Starter henting av alle prosjekter...");
+
+            var response = await client.GetAsync(uri);
+            response.EnsureSuccessStatusCode();
+
+            string json = await response.Content.ReadAsStringAsync();
+
+            var data = JArray.Parse(json);
+            msFetch += sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            do
+            {
+                page += 1;
+
+                foreach (JObject p in data)
+                {
+                    var row = dt.NewRow();
+                    row["projectId"] = (p["projectId"]?.ToString()) ?? (object)DBNull.Value;
+                    row["name"] = (p["name"]?.ToString()) ?? (object)DBNull.Value;
+                    row["type"] = (p["type"]?.ToString()) ?? (object)DBNull.Value;
+                    row["parentProjectId"] = (p["parentProjectId"]?.ToString()) ?? (object)DBNull.Value;
+                    row["costCentreId"] = (p["costCentreId"]?.ToString()) ?? (object)DBNull.Value;
+                    row["category1Id"] = (p["category1Id"]?.ToString()) ?? (object)DBNull.Value;
+                    row["productType"] = (p["productType"]?.ToString()) ?? (object)DBNull.Value;
+                    row["companyId"] = (p["companyId"]?.ToString()) ?? (object)DBNull.Value;
+                    row["projectManagerEmployeeNr"] = (p["projectManagerEmployeeNr"]?.ToString()) ?? (object)DBNull.Value;
+                    row["sellerId"] = (p["sellerId"]?.ToString()) ?? (object)DBNull.Value;
+                    row["projectDuration_createdAt"] = fmtDate(ParseNullableDate(p["projectDuration"]?["createdAt"]));
+                    row["dateFrom"] = fmtDate(ParseNullableDate(p["projectDuration"]?["dateFrom"]));
+                    row["dateTo"] = fmtDate(ParseNullableDate(p["projectDuration"]?["dateTo"]));
+                    row["completedDate"] = fmtDate(ParseNullableDate(p["projectDuration"]?["completed"]));
+                    row["customerInfoId"] = (p["customerInfo"]?["id"]?.ToString()) ?? (object)DBNull.Value;
+                    row["customerReference"] = (p["customerInfo"]?["reference"]?.ToString()) ?? (object)DBNull.Value;
+                    row["status"] = (p["status"]?.ToString()) ?? (object)DBNull.Value;
+                    row["buildingId"] = (p["building"]?["buildingId"]?.ToString()) ?? (object)DBNull.Value;
+                    row["contract"] = (p["contract"]?.ToString()) ?? (object)DBNull.Value;
+                    row["id"] = (p["id"]?.ToString()) ?? (object)DBNull.Value;
+                    dt.Rows.Add(row);
+
+                }
+                if (page == 1 || page % 10 == 0)
+                {
+                    LogHelper.WriteLine($"GetDpProjectsToLocalAsync: side {page}, {dt.Rows.Count} prosjekter hentet så langt...");
+                }
+                sw.Restart();
+
+                // --- Sjekk continuationToken
+                string continuationToken = null;
+                if (response.Headers.Contains("continuationToken"))
+                {
+                    continuationToken = response.Headers.GetValues("continuationToken").FirstOrDefault();
+                }
+
+                if (string.IsNullOrEmpty(continuationToken))
+                    break;
+
+                string nextUri = $"{baseUri}?continuationToken={continuationToken}";
+
+                response = await client.GetAsync(nextUri);
+                response.EnsureSuccessStatusCode();
+
+                json = await response.Content.ReadAsStringAsync();
+                data = JArray.Parse(json);
+                msFetch += sw.ElapsedMilliseconds;
+                sw.Restart();
+            }
+
+            while (true);
+
+            // Bulk-kopi hele settet til staging + én set-basert MERGE (i stedet for 1 rundtur pr. rad).
+            var swSave = Stopwatch.StartNew();
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"IF OBJECT_ID('tempdb..#dp_projects_staging') IS NOT NULL DROP TABLE #dp_projects_staging;
+CREATE TABLE #dp_projects_staging (
+    projectId NVARCHAR(450), name NVARCHAR(MAX), type NVARCHAR(MAX), parentProjectId NVARCHAR(MAX), costCentreId NVARCHAR(MAX), category1Id NVARCHAR(MAX), productType NVARCHAR(MAX), companyId NVARCHAR(450),
+    projectManagerEmployeeNr NVARCHAR(MAX), sellerId NVARCHAR(MAX), projectDuration_createdAt NVARCHAR(MAX), dateFrom NVARCHAR(MAX), dateTo NVARCHAR(MAX), completedDate NVARCHAR(MAX),
+    customerInfoId NVARCHAR(MAX), customerReference NVARCHAR(MAX), status NVARCHAR(MAX), buildingId NVARCHAR(MAX), contract NVARCHAR(MAX), id NVARCHAR(MAX)
+);";
+                cmd.ExecuteNonQuery();
+            }
+
+            using (var bulk = new SqlBulkCopy(conn))
+            {
+                bulk.DestinationTableName = "#dp_projects_staging";
+                bulk.BulkCopyTimeout = 300;
+                foreach (var col in cols)
+                    bulk.ColumnMappings.Add(col, col);
+                bulk.WriteToServer(dt);
+            }
+
+            string mergeSql = @"MERGE tbl_dp_projects AS tgt
+USING #dp_projects_staging AS src
+ON tgt.projectId = src.projectId AND tgt.companyId = src.companyId
+WHEN MATCHED THEN UPDATE SET
+    name = src.name, type = src.type, parentProjectId = src.parentProjectId, costCentreId = src.costCentreId, category1Id = src.category1Id, productType = src.productType,
+    projectManagerEmployeeNr = src.projectManagerEmployeeNr, sellerId = src.sellerId, projectDuration_createdAt = src.projectDuration_createdAt,
+    dateFrom = src.dateFrom, dateTo = src.dateTo, completedDate = src.completedDate,
+    customerInfoId = src.customerInfoId, customerReference = src.customerReference, status = src.status, contract = src.contract, id = src.id, buildingId = src.buildingId
+WHEN NOT MATCHED BY TARGET THEN INSERT (
+    projectId, name, type, parentProjectId, costCentreId, category1Id, productType, companyId,
+    projectManagerEmployeeNr, sellerId, projectDuration_createdAt, dateFrom, dateTo, completedDate,
+    customerInfoId, customerReference, status, buildingId, contract, id
+) VALUES (
+    src.projectId, src.name, src.type, src.parentProjectId, src.costCentreId, src.category1Id, src.productType, src.companyId,
+    src.projectManagerEmployeeNr, src.sellerId, src.projectDuration_createdAt, src.dateFrom, src.dateTo, src.completedDate,
+    src.customerInfoId, src.customerReference, src.status, src.buildingId, src.contract, src.id
+);
+SELECT @@ROWCOUNT;";
+
+            int saved = 0;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandTimeout = 300;
+                cmd.CommandText = mergeSql;
+                saved = Conversions.ToInteger(cmd.ExecuteScalar());
+            }
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "IF OBJECT_ID('tempdb..#dp_projects_staging') IS NOT NULL DROP TABLE #dp_projects_staging;";
+                cmd.ExecuteNonQuery();
+            }
+
+            LogHelper.WriteLine($"prosjekt: {saved} rader — HTTP {msFetch}ms, lagring+MERGE {swSave.ElapsedMilliseconds}ms");
+
+            return saved;
+        }
+
         /// <summary>
         /// Optimerad parallell version av GetDpProjectsToLocalAsync. Hämtar upp till 5 sidor samtidigt
         /// istället för sekventiellt. Ger exakt samma slutresultat men mycket snabbare.
@@ -675,9 +832,7 @@ SELECT @@ROWCOUNT;";
         {
             try
             {
-
-                var client = new HttpClient();
-
+                using var client = new HttpClient();
                 client.DefaultRequestHeaders.Add("Ocp-Apim-Subscription-Key", ocpkey2);
                 client.DefaultRequestHeaders.Add("Ocp-Apim-Trace", "true");
                 client.DefaultRequestHeaders.Add("api-version", "1");
@@ -685,54 +840,40 @@ SELECT @@ROWCOUNT;";
 
                 string baseUri = $"{url2}/workorderdataplatform/v1/Workorders?maxPageSize=3000&CompanyId={companyid2}";
                 string uri = baseUri;
-
                 int page = 1;
                 long msFetch = 0L;
                 var sw = Stopwatch.StartNew();
-
-                var dt = new DataTable("dp_workorders_staging");
-                foreach (var col in DpWorkorderCols)
-                    dt.Columns.Add(col, typeof(string));
+                var workorders = new List<Dictionary<string, object>>();
 
                 LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: Starter henting av alle workorders for {costCenterId}...");
 
                 while (!string.IsNullOrEmpty(uri))
                 {
-
                     if (page == 1 || page % 10 == 0)
-                    {
-                        LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: side {page}, {dt.Rows.Count} workorders hentet så langt...");
-                    }
-                    sw.Restart();
-                    var response = client.GetAsync(uri).GetAwaiter().GetResult();
-                    response.EnsureSuccessStatusCode();
+                        LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: side {page}, {workorders.Count} workorders hentet så langt...");
 
+                    sw.Restart();
+                    using var response = client.GetAsync(uri).GetAwaiter().GetResult();
+                    response.EnsureSuccessStatusCode();
                     string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     var items = JArray.Parse(json);
                     msFetch += sw.ElapsedMilliseconds;
-                    sw.Restart();
 
                     foreach (JObject wo in items)
                     {
-                        if (!string.IsNullOrEmpty(wo["costCenter"].ToString()) && wo["costCenter"].ToString() != costCenterId)
+                        string workOrderCostCenter = wo["costCenter"]?.ToString();
+                        if (!string.IsNullOrEmpty(workOrderCostCenter) && workOrderCostCenter != costCenterId)
                             continue;
 
-
                         string customerId = null;
-
                         if (wo["customerInformation"] is not null)
                         {
                             try
                             {
                                 if (wo["customerInformation"].Type == JTokenType.Object)
-                                {
                                     customerId = wo["customerInformation"]["customerId"]?.ToString();
-                                }
                                 else if (wo["customerInformation"].Type == JTokenType.String)
-                                {
-                                    var ciObj = JObject.Parse(wo["customerInformation"].ToString());
-                                    customerId = ciObj["customerId"]?.ToString();
-                                }
+                                    customerId = JObject.Parse(wo["customerInformation"].ToString())["customerId"]?.ToString();
                             }
                             catch
                             {
@@ -740,130 +881,91 @@ SELECT @@ROWCOUNT;";
                             }
                         }
 
-                        string rowHash = ComputeRowHash(wo, customerId);
-
-                        var row = dt.NewRow();
-                        row["building"] = Normalize(wo["building"]);
-                        row["category1"] = Normalize(wo["category1"]);
-                        row["companyId"] = Normalize(wo["companyId"]);
-                        row["customerId"] = customerId ?? (object)DBNull.Value;
-                        row["contactpoints"] = Normalize(wo["contactpoints"]);
-                        row["costCenter"] = Normalize(wo["costCenter"]);
-                        row["createdAtUtc"] = Normalize(wo["createdAtUtc"]);
-                        row["createdBy"] = Normalize(wo["createdBy"]);
-                        row["customerInformation"] = Normalize(wo["customerInformation"]);
-                        row["dates"] = Normalize(wo["dates"]);
-                        row["eTag"] = Normalize(wo["eTag"]);
-                        row["id"] = (wo["id"]?.ToString()) ?? (object)DBNull.Value;
-                        row["productType"] = Normalize(wo["productType"]);
-                        row["projectId"] = Normalize(wo["projectId"]);
-                        row["projectManagerId"] = Normalize(wo["projectManagerId"]);
-                        row["projectType"] = Normalize(wo["projectType"]);
-                        row["salesforceStatus"] = Normalize(wo["salesforceStatus"]);
-                        row["status"] = Normalize(wo["status"]);
-                        row["sva"] = Normalize(wo["sva"]);
-                        row["timesheetCompletionDate"] = Normalize(wo["timesheetCompletionDate"]);
-                        row["updatedAtUtc"] = Normalize(wo["updatedAtUtc"]);
-                        row["updatedBy"] = Normalize(wo["updatedBy"]);
-                        row["workorderId"] = Normalize(wo["workorderId"]);
-                        row["workorderName"] = Normalize(wo["workorderName"]);
-                        row["row_hash"] = rowHash;
-                        dt.Rows.Add(row);
-
+                        workorders.Add(new Dictionary<string, object>
+                        {
+                            ["building"] = Normalize(wo["building"]),
+                            ["category1"] = Normalize(wo["category1"]),
+                            ["companyId"] = Normalize(wo["companyId"]),
+                            ["customerId"] = customerId,
+                            ["contactpoints"] = Normalize(wo["contactpoints"]),
+                            ["costCenter"] = Normalize(wo["costCenter"]),
+                            ["createdAtUtc"] = Normalize(wo["createdAtUtc"]),
+                            ["createdBy"] = Normalize(wo["createdBy"]),
+                            ["customerInformation"] = Normalize(wo["customerInformation"]),
+                            ["dates"] = Normalize(wo["dates"]),
+                            ["eTag"] = Normalize(wo["eTag"]),
+                            ["id"] = wo["id"]?.ToString(),
+                            ["productType"] = Normalize(wo["productType"]),
+                            ["projectId"] = Normalize(wo["projectId"]),
+                            ["projectManagerId"] = Normalize(wo["projectManagerId"]),
+                            ["projectType"] = Normalize(wo["projectType"]),
+                            ["salesforceStatus"] = Normalize(wo["salesforceStatus"]),
+                            ["status"] = Normalize(wo["status"]),
+                            ["sva"] = Normalize(wo["sva"]),
+                            ["timesheetCompletionDate"] = Normalize(wo["timesheetCompletionDate"]),
+                            ["updatedAtUtc"] = Normalize(wo["updatedAtUtc"]),
+                            ["updatedBy"] = Normalize(wo["updatedBy"]),
+                            ["workorderId"] = Normalize(wo["workorderId"]),
+                            ["workorderName"] = Normalize(wo["workorderName"]),
+                            ["row_hash"] = ComputeRowHash(wo, customerId)
+                        });
                     }
 
-                    // Paging
-                    string continuationToken = null;
-                    if (response.Headers.Contains("continuationToken"))
-                    {
-                        continuationToken = response.Headers.GetValues("continuationToken").FirstOrDefault();
-                    }
-
-                    if (!string.IsNullOrEmpty(continuationToken))
-                    {
-                        uri = $"{baseUri}&continuationToken={continuationToken}";
-                        page += 1;
-                    }
-                    else
-                    {
-                        uri = null;
-                    }
-
+                    string continuationToken = response.Headers.Contains("continuationToken")
+                        ? response.Headers.GetValues("continuationToken").FirstOrDefault()
+                        : null;
+                    uri = string.IsNullOrEmpty(continuationToken) ? null : $"{baseUri}&continuationToken={continuationToken}";
+                    page++;
                 }
 
-                LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: Henting ferdig.");
-
+                LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: Henting ferdig. {workorders.Count} workorders skal lagres.");
                 var swSave = Stopwatch.StartNew();
 
-                using (var cmd = sqliteConnection.CreateCommand())
+                using var transaction = sqliteConnection.BeginTransaction();
+                using (var deleteCommand = sqliteConnection.CreateCommand())
                 {
-                    cmd.CommandText = @"IF OBJECT_ID('tempdb..#dp_workorders_staging') IS NOT NULL DROP TABLE #dp_workorders_staging;
-CREATE TABLE #dp_workorders_staging (
-    building NVARCHAR(MAX), category1 NVARCHAR(MAX), companyId NVARCHAR(MAX), customerId NVARCHAR(MAX), contactpoints NVARCHAR(MAX), costCenter NVARCHAR(MAX),
-    createdAtUtc NVARCHAR(MAX), createdBy NVARCHAR(MAX), customerInformation NVARCHAR(MAX), dates NVARCHAR(MAX), eTag NVARCHAR(MAX),
-    id NVARCHAR(450) PRIMARY KEY, productType NVARCHAR(MAX), projectId NVARCHAR(MAX), projectManagerId NVARCHAR(MAX), projectType NVARCHAR(MAX),
-    salesforceStatus NVARCHAR(MAX), status NVARCHAR(MAX), sva NVARCHAR(MAX), timesheetCompletionDate NVARCHAR(MAX),
-    updatedAtUtc NVARCHAR(MAX), updatedBy NVARCHAR(MAX), workorderId NVARCHAR(MAX), workorderName NVARCHAR(MAX), row_hash NVARCHAR(450)
-);";
-                    cmd.ExecuteNonQuery();
+                    deleteCommand.Transaction = transaction;
+                    deleteCommand.CommandText = "DELETE FROM tbl_dp_workorders_costcenter WHERE costCenter = @costCenter";
+                    deleteCommand.Parameters.AddWithValue("@costCenter", costCenterId);
+                    deleteCommand.ExecuteNonQuery();
                 }
 
-                using (var bulk = new SqlBulkCopy(sqliteConnection))
+                const string insertSql = @"INSERT INTO tbl_dp_workorders_costcenter (
+                                            building, category1, companyId, customerId, contactpoints, costCenter,
+                                            createdAtUtc, createdBy, customerInformation, dates, eTag, id,
+                                            productType, projectId, projectManagerId, projectType, salesforceStatus,
+                                            status, sva, timesheetCompletionDate, updatedAtUtc, updatedBy, workorderId,
+                                            workorderName, row_hash)
+                                        VALUES (
+                                            @building, @category1, @companyId, @customerId, @contactpoints, @costCenter,
+                                            @createdAtUtc, @createdBy, @customerInformation, @dates, @eTag, @id,
+                                            @productType, @projectId, @projectManagerId, @projectType, @salesforceStatus,
+                                            @status, @sva, @timesheetCompletionDate, @updatedAtUtc, @updatedBy, @workorderId,
+                                            @workorderName, @row_hash);";
+
+                using (var insertCommand = sqliteConnection.CreateCommand())
                 {
-                    bulk.DestinationTableName = "#dp_workorders_staging";
-                    bulk.BulkCopyTimeout = 300;
-                    foreach (var col in DpWorkorderCols)
-                        bulk.ColumnMappings.Add(col, col);
-                    bulk.WriteToServer(dt);
+                    insertCommand.Transaction = transaction;
+                    insertCommand.CommandText = insertSql;
+                    insertCommand.CommandTimeout = 300;
+
+                    foreach (var workorder in workorders)
+                    {
+                        insertCommand.Parameters.Clear();
+                        foreach (string column in DpWorkorderCols)
+                            insertCommand.Parameters.AddWithValue("@" + column, workorder[column] ?? DBNull.Value);
+                        insertCommand.ExecuteNonQuery();
+                    }
                 }
 
-                string mergeSql = @"MERGE tbl_dP_Workorders AS tgt
-USING #dp_workorders_staging AS src
-ON tgt.id = src.id
-WHEN MATCHED AND tgt.row_hash <> src.row_hash THEN UPDATE SET
-    building = src.building, category1 = src.category1, companyId = src.companyId, customerId = src.customerId, contactpoints = src.contactpoints, costCenter = src.costCenter,
-    createdAtUtc = src.createdAtUtc, createdBy = src.createdBy, customerInformation = src.customerInformation, dates = src.dates, eTag = src.eTag,
-    productType = src.productType, projectId = src.projectId, projectManagerId = src.projectManagerId, projectType = src.projectType,
-    salesforceStatus = src.salesforceStatus, status = src.status, sva = src.sva, timesheetCompletionDate = src.timesheetCompletionDate,
-    updatedAtUtc = src.updatedAtUtc, updatedBy = src.updatedBy, workorderId = src.workorderId, workorderName = src.workorderName, row_hash = src.row_hash
-WHEN NOT MATCHED BY TARGET THEN INSERT (
-    building, category1, companyId, customerId, contactpoints, costCenter,
-    createdAtUtc, createdBy, customerInformation, dates, eTag,
-    id, productType, projectId, projectManagerId, projectType,
-    salesforceStatus, status, sva, timesheetCompletionDate,
-    updatedAtUtc, updatedBy, workorderId, workorderName, row_hash
-) VALUES (
-    src.building, src.category1, src.companyId, src.customerId, src.contactpoints, src.costCenter,
-    src.createdAtUtc, src.createdBy, src.customerInformation, src.dates, src.eTag,
-    src.id, src.productType, src.projectId, src.projectManagerId, src.projectType,
-    src.salesforceStatus, src.status, src.sva, src.timesheetCompletionDate,
-    src.updatedAtUtc, src.updatedBy, src.workorderId, src.workorderName, src.row_hash
-);
-SELECT @@ROWCOUNT;";
-
-                int total = 0;
-                using (var cmd = sqliteConnection.CreateCommand())
-                {
-                    cmd.CommandTimeout = 300;
-                    cmd.CommandText = mergeSql;
-                    total = Conversions.ToInteger(cmd.ExecuteScalar());
-                }
-
-                using (var cmd = sqliteConnection.CreateCommand())
-                {
-                    cmd.CommandText = "IF OBJECT_ID('tempdb..#dp_workorders_staging') IS NOT NULL DROP TABLE #dp_workorders_staging;";
-                    cmd.ExecuteNonQuery();
-                }
-
-                long msSave = swSave.ElapsedMilliseconds;
-                LogHelper.WriteLine($"Ferdig – {total} workorders oppdatert/innsatt — HTTP {msFetch}ms, lagring+commit {msSave}ms");
+                transaction.Commit();
+                LogHelper.WriteLine($"Ferdig – {workorders.Count} workorders lagret — HTTP {msFetch}ms, lagring+commit {swSave.ElapsedMilliseconds}ms");
             }
             catch (Exception ex)
             {
                 LogHelper.WriteLine(ex.Message);
             }
             return "Ok";
-
         }
         private static string Normalize(JToken token)
         {

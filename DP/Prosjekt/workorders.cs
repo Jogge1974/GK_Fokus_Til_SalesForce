@@ -1106,7 +1106,8 @@ ORDER BY T28.PROJ_NUM
   w.customerId                 AS w_customerId
 
 FROM tbl_dp_projects p
-LEFT JOIN tbl_dP_Workorders w
+LEFT JOIN tbl_dP_Workorders_CostCenter w
+
   ON w.projectId = p.projectId
 
 WHERE p.type = 'EN'
@@ -1167,7 +1168,7 @@ ORDER BY p.projectId;";
   w.customerId                 AS w_customerId
 
 FROM tbl_dp_projects p
-LEFT JOIN tbl_dP_Workorders w
+LEFT JOIN tbl_dP_Workorders_CostCenter w
   ON w.projectId = p.projectId
 
 WHERE p.type = 'EN'
