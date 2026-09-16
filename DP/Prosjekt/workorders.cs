@@ -1105,7 +1105,7 @@ ORDER BY T28.PROJ_NUM
   w.row_hash                   AS w_row_hash,
   w.customerId                 AS w_customerId
 
-FROM tbl_dp_projects p
+FROM tbl_dp_projects_CostCenter p
 LEFT JOIN tbl_dP_Workorders_CostCenter w
 
   ON w.projectId = p.projectId
@@ -1167,7 +1167,7 @@ ORDER BY p.projectId;";
   w.row_hash                   AS w_row_hash,
   w.customerId                 AS w_customerId
 
-FROM tbl_dp_projects p
+FROM tbl_dp_projects_CostCenter p
 LEFT JOIN tbl_dP_Workorders_CostCenter w
   ON w.projectId = p.projectId
 

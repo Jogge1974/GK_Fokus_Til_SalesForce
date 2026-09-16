@@ -135,7 +135,6 @@ namespace MigrateFokusToSF
                     row["contract"] = (p["contract"]?.ToString()) ?? (object)DBNull.Value;
                     row["id"] = (p["id"]?.ToString()) ?? (object)DBNull.Value;
                     dt.Rows.Add(row);
-
                 }
                 if (page == 1 || page % 10 == 0)
                 {
@@ -166,7 +165,7 @@ namespace MigrateFokusToSF
 
             while (true);
 
-            // Bulk-kopi hele settet til staging + én set-basert MERGE (i stedet for 1 rundtur pr. rad).
+            // Bulk-kopi hele settet til staging + én set-basert MERGE.
             var swSave = Stopwatch.StartNew();
 
             using (var cmd = conn.CreateCommand())
@@ -229,7 +228,6 @@ SELECT @@ROWCOUNT;";
 
         public async static Task<int> GetDpProjectsToLocalAsync_CostCenter(SqlConnection conn, string token, string baseUrl, string costCenterId, string projectId = null)
         {
-
             var client = new HttpClient();
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", "6a375ff4e6fa4a6483275c44bfbdf04b");
@@ -237,29 +235,22 @@ SELECT @@ROWCOUNT;";
 
             string baseUri = $"{baseUrl.TrimEnd('/')}/projectdataplatform/v1/Projects";
             string uri = baseUri;
-
             if (!string.IsNullOrEmpty(projectId))
-            {
                 uri += $"?ProjectId={projectId}";
-            }
 
             string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id" };
-            var dt = new DataTable("dp_projects_staging");
-            foreach (var col in cols)
-                dt.Columns.Add(col, typeof(string));
+            var projects = new List<Dictionary<string, object>>();
             object fmtDate(DateTime? d) => d.HasValue ? d.Value.ToString("yyyy-MM-dd HH:mm:ss") : global::System.DBNull.Value;
 
             long msFetch = 0L;
             var sw = Stopwatch.StartNew();
             int page = 0;
 
-            LogHelper.WriteLine("GetDpProjectsToLocalAsync: Starter henting av alle prosjekter...");
+            LogHelper.WriteLine($"GetDpProjectsToLocalAsync_CostCenter: Starter henting av prosjekter for {costCenterId}...");
 
             var response = await client.GetAsync(uri);
             response.EnsureSuccessStatusCode();
-
             string json = await response.Content.ReadAsStringAsync();
-
             var data = JArray.Parse(json);
             msFetch += sw.ElapsedMilliseconds;
             sw.Restart();
@@ -267,121 +258,93 @@ SELECT @@ROWCOUNT;";
             do
             {
                 page += 1;
-
                 foreach (JObject p in data)
                 {
-                    var row = dt.NewRow();
-                    row["projectId"] = (p["projectId"]?.ToString()) ?? (object)DBNull.Value;
-                    row["name"] = (p["name"]?.ToString()) ?? (object)DBNull.Value;
-                    row["type"] = (p["type"]?.ToString()) ?? (object)DBNull.Value;
-                    row["parentProjectId"] = (p["parentProjectId"]?.ToString()) ?? (object)DBNull.Value;
-                    row["costCentreId"] = (p["costCentreId"]?.ToString()) ?? (object)DBNull.Value;
-                    row["category1Id"] = (p["category1Id"]?.ToString()) ?? (object)DBNull.Value;
-                    row["productType"] = (p["productType"]?.ToString()) ?? (object)DBNull.Value;
-                    row["companyId"] = (p["companyId"]?.ToString()) ?? (object)DBNull.Value;
-                    row["projectManagerEmployeeNr"] = (p["projectManagerEmployeeNr"]?.ToString()) ?? (object)DBNull.Value;
-                    row["sellerId"] = (p["sellerId"]?.ToString()) ?? (object)DBNull.Value;
-                    row["projectDuration_createdAt"] = fmtDate(ParseNullableDate(p["projectDuration"]?["createdAt"]));
-                    row["dateFrom"] = fmtDate(ParseNullableDate(p["projectDuration"]?["dateFrom"]));
-                    row["dateTo"] = fmtDate(ParseNullableDate(p["projectDuration"]?["dateTo"]));
-                    row["completedDate"] = fmtDate(ParseNullableDate(p["projectDuration"]?["completed"]));
-                    row["customerInfoId"] = (p["customerInfo"]?["id"]?.ToString()) ?? (object)DBNull.Value;
-                    row["customerReference"] = (p["customerInfo"]?["reference"]?.ToString()) ?? (object)DBNull.Value;
-                    row["status"] = (p["status"]?.ToString()) ?? (object)DBNull.Value;
-                    row["buildingId"] = (p["building"]?["buildingId"]?.ToString()) ?? (object)DBNull.Value;
-                    row["contract"] = (p["contract"]?.ToString()) ?? (object)DBNull.Value;
-                    row["id"] = (p["id"]?.ToString()) ?? (object)DBNull.Value;
-                    dt.Rows.Add(row);
+                    if (!string.Equals(p["costCentreId"]?.ToString(), costCenterId, StringComparison.OrdinalIgnoreCase))
+                        continue;
 
+                    projects.Add(new Dictionary<string, object>
+                    {
+                        ["projectId"] = p["projectId"]?.ToString(),
+                        ["name"] = p["name"]?.ToString(),
+                        ["type"] = p["type"]?.ToString(),
+                        ["parentProjectId"] = p["parentProjectId"]?.ToString(),
+                        ["costCentreId"] = p["costCentreId"]?.ToString(),
+                        ["category1Id"] = p["category1Id"]?.ToString(),
+                        ["productType"] = p["productType"]?.ToString(),
+                        ["companyId"] = p["companyId"]?.ToString(),
+                        ["projectManagerEmployeeNr"] = p["projectManagerEmployeeNr"]?.ToString(),
+                        ["sellerId"] = p["sellerId"]?.ToString(),
+                        ["projectDuration_createdAt"] = fmtDate(ParseNullableDate(p["projectDuration"]?["createdAt"])),
+                        ["dateFrom"] = fmtDate(ParseNullableDate(p["projectDuration"]?["dateFrom"])),
+                        ["dateTo"] = fmtDate(ParseNullableDate(p["projectDuration"]?["dateTo"])),
+                        ["completedDate"] = fmtDate(ParseNullableDate(p["projectDuration"]?["completed"])),
+                        ["customerInfoId"] = p["customerInfo"]?["id"]?.ToString(),
+                        ["customerReference"] = p["customerInfo"]?["reference"]?.ToString(),
+                        ["status"] = p["status"]?.ToString(),
+                        ["buildingId"] = p["building"]?["buildingId"]?.ToString(),
+                        ["contract"] = p["contract"]?.ToString(),
+                        ["id"] = p["id"]?.ToString()
+                    });
                 }
+
                 if (page == 1 || page % 10 == 0)
-                {
-                    LogHelper.WriteLine($"GetDpProjectsToLocalAsync: side {page}, {dt.Rows.Count} prosjekter hentet så langt...");
-                }
-                sw.Restart();
+                    LogHelper.WriteLine($"GetDpProjectsToLocalAsync_CostCenter: side {page}, {projects.Count} prosjekter hentet så langt...");
 
-                // --- Sjekk continuationToken
-                string continuationToken = null;
-                if (response.Headers.Contains("continuationToken"))
-                {
-                    continuationToken = response.Headers.GetValues("continuationToken").FirstOrDefault();
-                }
-
+                string continuationToken = response.Headers.Contains("continuationToken")
+                    ? response.Headers.GetValues("continuationToken").FirstOrDefault()
+                    : null;
                 if (string.IsNullOrEmpty(continuationToken))
                     break;
 
                 string nextUri = $"{baseUri}?continuationToken={continuationToken}";
-
                 response = await client.GetAsync(nextUri);
                 response.EnsureSuccessStatusCode();
-
                 json = await response.Content.ReadAsStringAsync();
                 data = JArray.Parse(json);
                 msFetch += sw.ElapsedMilliseconds;
                 sw.Restart();
             }
-
             while (true);
 
-            // Bulk-kopi hele settet til staging + én set-basert MERGE (i stedet for 1 rundtur pr. rad).
             var swSave = Stopwatch.StartNew();
+            using var transaction = conn.BeginTransaction();
 
-            using (var cmd = conn.CreateCommand())
+            using (var deleteCommand = conn.CreateCommand())
             {
-                cmd.CommandText = @"IF OBJECT_ID('tempdb..#dp_projects_staging') IS NOT NULL DROP TABLE #dp_projects_staging;
-CREATE TABLE #dp_projects_staging (
-    projectId NVARCHAR(450), name NVARCHAR(MAX), type NVARCHAR(MAX), parentProjectId NVARCHAR(MAX), costCentreId NVARCHAR(MAX), category1Id NVARCHAR(MAX), productType NVARCHAR(MAX), companyId NVARCHAR(450),
-    projectManagerEmployeeNr NVARCHAR(MAX), sellerId NVARCHAR(MAX), projectDuration_createdAt NVARCHAR(MAX), dateFrom NVARCHAR(MAX), dateTo NVARCHAR(MAX), completedDate NVARCHAR(MAX),
-    customerInfoId NVARCHAR(MAX), customerReference NVARCHAR(MAX), status NVARCHAR(MAX), buildingId NVARCHAR(MAX), contract NVARCHAR(MAX), id NVARCHAR(MAX)
-);";
-                cmd.ExecuteNonQuery();
+                deleteCommand.Transaction = transaction;
+                deleteCommand.CommandText = "DELETE FROM tbl_dp_projects_costcenter WHERE costCentreId = @costCentreId";
+                deleteCommand.Parameters.AddWithValue("@costCentreId", costCenterId);
+                deleteCommand.ExecuteNonQuery();
             }
 
-            using (var bulk = new SqlBulkCopy(conn))
+            const string insertSql = @"INSERT INTO tbl_dp_projects_costcenter (
+                                    projectId, name, type, parentProjectId, costCentreId, category1Id, productType, companyId,
+                                    projectManagerEmployeeNr, sellerId, projectDuration_createdAt, dateFrom, dateTo, completedDate,
+                                    customerInfoId, customerReference, status, buildingId, contract, id)
+                                VALUES (
+                                    @projectId, @name, @type, @parentProjectId, @costCentreId, @category1Id, @productType, @companyId,
+                                    @projectManagerEmployeeNr, @sellerId, @projectDuration_createdAt, @dateFrom, @dateTo, @completedDate,
+                                    @customerInfoId, @customerReference, @status, @buildingId, @contract, @id);";
+
+            using (var insertCommand = conn.CreateCommand())
             {
-                bulk.DestinationTableName = "#dp_projects_staging";
-                bulk.BulkCopyTimeout = 300;
-                foreach (var col in cols)
-                    bulk.ColumnMappings.Add(col, col);
-                bulk.WriteToServer(dt);
+                insertCommand.Transaction = transaction;
+                insertCommand.CommandText = insertSql;
+                insertCommand.CommandTimeout = 300;
+
+                foreach (var project in projects)
+                {
+                    insertCommand.Parameters.Clear();
+                    foreach (string column in cols)
+                        insertCommand.Parameters.AddWithValue("@" + column, project[column] ?? DBNull.Value);
+                    insertCommand.ExecuteNonQuery();
+                }
             }
 
-            string mergeSql = @"MERGE tbl_dp_projects AS tgt
-USING #dp_projects_staging AS src
-ON tgt.projectId = src.projectId AND tgt.companyId = src.companyId
-WHEN MATCHED THEN UPDATE SET
-    name = src.name, type = src.type, parentProjectId = src.parentProjectId, costCentreId = src.costCentreId, category1Id = src.category1Id, productType = src.productType,
-    projectManagerEmployeeNr = src.projectManagerEmployeeNr, sellerId = src.sellerId, projectDuration_createdAt = src.projectDuration_createdAt,
-    dateFrom = src.dateFrom, dateTo = src.dateTo, completedDate = src.completedDate,
-    customerInfoId = src.customerInfoId, customerReference = src.customerReference, status = src.status, contract = src.contract, id = src.id, buildingId = src.buildingId
-WHEN NOT MATCHED BY TARGET THEN INSERT (
-    projectId, name, type, parentProjectId, costCentreId, category1Id, productType, companyId,
-    projectManagerEmployeeNr, sellerId, projectDuration_createdAt, dateFrom, dateTo, completedDate,
-    customerInfoId, customerReference, status, buildingId, contract, id
-) VALUES (
-    src.projectId, src.name, src.type, src.parentProjectId, src.costCentreId, src.category1Id, src.productType, src.companyId,
-    src.projectManagerEmployeeNr, src.sellerId, src.projectDuration_createdAt, src.dateFrom, src.dateTo, src.completedDate,
-    src.customerInfoId, src.customerReference, src.status, src.buildingId, src.contract, src.id
-);
-SELECT @@ROWCOUNT;";
-
-            int saved = 0;
-            using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandTimeout = 300;
-                cmd.CommandText = mergeSql;
-                saved = Conversions.ToInteger(cmd.ExecuteScalar());
-            }
-
-            using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = "IF OBJECT_ID('tempdb..#dp_projects_staging') IS NOT NULL DROP TABLE #dp_projects_staging;";
-                cmd.ExecuteNonQuery();
-            }
-
-            LogHelper.WriteLine($"prosjekt: {saved} rader — HTTP {msFetch}ms, lagring+MERGE {swSave.ElapsedMilliseconds}ms");
-
-            return saved;
+            transaction.Commit();
+            LogHelper.WriteLine($"prosjekt kostnadssenter: {projects.Count} rader — HTTP {msFetch}ms, lagring+commit {swSave.ElapsedMilliseconds}ms");
+            return projects.Count;
         }
 
         /// <summary>

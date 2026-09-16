@@ -284,7 +284,7 @@ namespace MigrateFokusToSF
                             //int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
                             //string Antall2 = Projects.GetAllDPWorkOrders(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn);
 
-                            int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+                            int Antall = Projects.GetDpProjectsToLocalAsync_CostCenter(conn, tokenProjProd, AppConfig.ApiUrl("PROD"), dep).GetAwaiter().GetResult();
                             string Antall2 = Projects.GetDPWorkOrdersForCostCenter(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn, dep);
 
                             CostCenters.SyncCostCentersFromSalesforce(url, token, ocpkey, conn).GetAwaiter().GetResult();
