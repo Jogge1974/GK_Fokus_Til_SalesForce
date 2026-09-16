@@ -2105,7 +2105,7 @@ CREATE TABLE tbl_ora_customers (
                         cmd.Parameters.AddWithValue("@integ", a.INTEGRATION_ID ?? (object)DBNull.Value);
                         cmd.Parameters.AddWithValue("@service", a.SERVICE_FLG ?? (object)DBNull.Value);
                         cmd.Parameters.AddWithValue("@valid", a.VALID_FLG ?? (object)DBNull.Value);
-                        cmd.Parameters.AddWithValue("@allprod", a.ALL_PROD_FLG ?? (object)DBNull.Value);
+                        cmd.Parameters.AddWithValue("@allprod", a.PrePaid ?? (object)DBNull.Value);
                         cmd.Parameters.AddWithValue("@price", a.PriceType ?? (object)DBNull.Value);
                         cmd.Parameters.AddWithValue("@effdate", a.EFF_DATE.HasValue ? a.EFF_DATE.Value.ToString("yyyy-MM-dd HH:mm:ss") : global::System.DBNull.Value);
                         cmd.Parameters.AddWithValue("@effstart", a.EFF_START_DT.HasValue ? a.EFF_START_DT.Value.ToString("yyyy-MM-dd HH:mm:ss") : global::System.DBNull.Value);
@@ -3847,7 +3847,8 @@ VALUES (
 
             string sql = @"SELECT *
  FROM tbl_dP_customers
- WHERE paymentStatus = 'N' order by Name;";
+ WHERE paymentStatus = 'N' 
+AND customerId='2016585' order by Name;";
 
             using (var cmd = connection.CreateCommand())
             {
@@ -4050,7 +4051,7 @@ VALUES (
 
             if (sync)
             {
-                SyncDpData(conn, empToken, empoAuth, token, p_url);
+                //SyncDpData(conn, empToken, empoAuth, token, p_url);
             }
 
             string sfToken = SFToken.GetSalesforceToken(custoAuth);

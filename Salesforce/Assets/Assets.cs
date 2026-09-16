@@ -80,6 +80,13 @@ namespace MigrateFokusToSF
             public string row_id { get; set; }
         }
 
+        public class SalesforceAsset
+        {
+            public string Id { get; set; }
+            public string LocationId { get; set; }
+            public string AccountId { get; set; }
+        }
+
         public class OracleAssetLevel2
         {
             public string Assetlevel2rowid { get; set; }
@@ -574,10 +581,11 @@ WHERE Name like @Name
                 b.accountid 
             from tbl_sf_bygg b
             join tbl_sf_avtale a on a.AccountId = b.accountid 
-            where a.CostCenterId__c = '" + dep + @"' 
+            where a.CostCenterId__c = '" + dep + @"'
               AND b.accountid IS NOT NULL 
               AND b.bygg_sf_id IS NOT NULL";
-            //AND avtaleid = '1-CIWN1L'
+
+            //AND avtaleid = '1-4YYIDS'
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -874,10 +882,6 @@ WHERE Name like @Name
                 }
                 // LogHelper.WriteLine($"{b_cnt}/{sf_bygg.Count} - Bygg: {b.StreetName}")
                 LogHelper.Write($"{b_cnt}/{sf_bygg.Count} - Bygg: {b.StreetName}");
-                if (b.StreetName == "Gamleveien 88")
-                {
-                    Debug.Print("ding");
-                }
                 var systems = sfAssetsOracle.GetAssetLevel1FromOracle(connection, b.ByggRowId);
                 // Oracle-spørringen joiner mot avtale (S_AGREE_ITEM/S_DOC_AGREE), så samme system
                 // kommer som flere identiske rader. Dedupliker på AssetRowId slik at vi ikke
@@ -897,6 +901,11 @@ WHERE Name like @Name
 
                     var account = GetDpCustomerV2(conn, a.AccountOrgNo, a.AccountReskontro);
                     var sf_system = GetSfAssetRecord(conn, a.AssetRowId);
+
+                    if(sf_system == null)
+                    {
+                        LogHelper.WriteLine($"Det finns ingen tbl_sf_asset för {a.Systemnr} - {a.Produkt}. Bygg: {b.ByggRowId}, {b.StreetName}");
+                    }
 
                     string accountid;
                     string accountOrg = null;
@@ -1489,6 +1498,12 @@ WHERE Name like @Name
         }
         public static AssetRecord2 GetSfAssetRecord(SqlConnection conn, string assetId)
         {
+            if (string.IsNullOrEmpty(assetId))
+            {
+                LogHelper.WriteLine($"AssetId = null");
+                return null;
+            }
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT * FROM tbl_sf_asset WHERE asset_id = @asset_id";
@@ -1532,6 +1547,39 @@ WHERE Name like @Name
                 return record["AccountId"]?.Type == JTokenType.Null
                     ? null
                     : record["AccountId"]?.ToString();
+            }
+        }
+
+        public static List<SalesforceAsset> GetSalesforceAsset(string name, string locationId, string token, string ocpKey, string apiUrl)
+        {
+            string soql = $"SELECT Id, LocationId, AccountId FROM Asset WHERE Name = '{name}' AND LocationId = '{locationId}'";
+            string url = $"{apiUrl.TrimEnd('/')}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+
+                var response = client.GetAsync(url).GetAwaiter().GetResult();
+                response.EnsureSuccessStatusCode();
+                var root = JObject.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                var records = root["records"]?.ToList();
+
+                if (records is null || records.Count == 0)
+                    return new List<SalesforceAsset>();
+
+                var assets = new List<SalesforceAsset>();
+                foreach (var record in records)
+                {
+                    assets.Add(new SalesforceAsset
+                    {
+                        Id = record["Id"]?.ToString(),
+                        LocationId = record["LocationId"]?.Type == JTokenType.Null ? null : record["LocationId"]?.ToString(),
+                        AccountId = record["AccountId"]?.Type == JTokenType.Null ? null : record["AccountId"]?.ToString()
+                    });
+                }
+
+                return assets;
             }
         }
 
@@ -1584,6 +1632,16 @@ WHERE Name like @Name
                 cmd.CommandText = "UPDATE tbl_sf_asset SET AccountId = @AccountId WHERE asset_id = @asset_id";
                 cmd.Parameters.AddWithValue("@AccountId", accountId);
                 cmd.Parameters.AddWithValue("@asset_id", assetId);
+                if (cmd.ExecuteNonQuery() != 1)
+                    throw new InvalidOperationException($"Kunne ikke oppdatere lokal Asset med asset_id={assetId}.");
+            }
+        }
+
+        public static void UpdateLocalAssetSalesForceId(SqlConnection conn, string assetId, string sf_asset_id)
+        {
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = $"UPDATE tbl_sf_asset SET asset_sf_id = '{sf_asset_id}' WHERE asset_id = '{assetId}'";
                 if (cmd.ExecuteNonQuery() != 1)
                     throw new InvalidOperationException($"Kunne ikke oppdatere lokal Asset med asset_id={assetId}.");
             }

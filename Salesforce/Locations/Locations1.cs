@@ -1563,6 +1563,63 @@ namespace MigrateFokusToSF
 
             return default;
         }
+        public static string SyncByggAsync(SqlConnection sqliteConn, string oracle_bygg_id, string sfToken, string ocpkey, string envUrl)
+        {
+            string soql = $@"SELECT Id, ExternalID__c FROM Location WHERE Id='{oracle_bygg_id}'";
+
+            string url = envUrl + $"/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
+
+
+
+            string requestUrl = url;
+
+            using (var client = new HttpClient())
+            {
+
+                client.DefaultRequestHeaders.Clear();
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sfToken);
+
+
+                var response = client.GetAsync(requestUrl).GetAwaiter().GetResult();
+
+                response.EnsureSuccessStatusCode();
+
+                string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                var doc = JsonDocument.Parse(json);
+
+                var records = doc.RootElement.GetProperty("records");
+
+                string extIdValue = null;
+
+                using (var transaction = sqliteConn.BeginTransaction())
+                {
+
+                    foreach (var @record in records.EnumerateArray())
+                    {
+
+                        var cmd = new SqlCommand(@"UPDATE tbl_sf_Bygg SET
+ ExternalID__c = @ExternalID__c
+ WHERE bygg_sf_id = @bygg_sf_id", sqliteConn, transaction);
+
+                        string idValue = @record.GetProperty("Id").GetString();
+                        extIdValue = @record.GetProperty("ExternalID__c").GetString();
+
+                        cmd.Parameters.AddWithValue("@bygg_sf_id", string.IsNullOrEmpty(idValue) ? global::System.DBNull.Value : idValue);
+                        cmd.Parameters.AddWithValue("@ExternalID__c", string.IsNullOrEmpty(extIdValue) ? global::System.DBNull.Value : extIdValue);
+                        // Nullable lat/lon
+                        cmd.ExecuteNonQuery();
+                    }
+                    transaction.Commit();
+                }
+
+                return extIdValue;
+            }
+
+            return default;
+        }
+
         public class ResultBygg
         {
             public string ByggSfID { get; set; }

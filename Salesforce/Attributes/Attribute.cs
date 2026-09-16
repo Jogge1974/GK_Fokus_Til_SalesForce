@@ -94,6 +94,7 @@ namespace MigrateFokusToSF
 FROM tbl_sf_asset
 WHERE Type__c = 'Component'
   and asset_sf_id is not null
+and asset_sf_id = '02iba000004jUpFAAU'
 ORDER BY ParentID, Name";
             //and asset_id = '1-3GK6OU'
 
@@ -630,6 +631,7 @@ VALUES
             using (var cmd = sqliteConn.CreateCommand())
             {
                 cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo";
+                //cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo where sf_parent_assetid='02iba000004jUpFAAU'";   //
 
                 using (var r = cmd.ExecuteReader())
                 {

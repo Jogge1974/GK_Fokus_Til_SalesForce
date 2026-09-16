@@ -103,7 +103,7 @@ namespace MigrateFokusToSF
        T35.CUST_STAT_CD	as billing_cust_stat_cd,
        T35.CELL_PH_NUM as billing_cell_phone,
        T15.PR_DEPT_OU_ID,
-       T44.ALL_PROD_FLG,
+       T44.ALL_PROD_FLG as PrePaid,
        T14.PR_DEPT_OU_ID,
        T44.X_AREA_COVERED,
        T36.DEPT_NUM as DEPNO,
@@ -199,11 +199,12 @@ namespace MigrateFokusToSF
        AND T1.BU_ID = T7.ROW_ID
        AND T44.STAT_CD = 'Active'
        " + deptClause + @"
-       AND T1.BU_ID = T18.PAR_ROW_ID(+)
+AND T44.ROW_ID = '1-24A0HX'       
+AND T1.BU_ID = T18.PAR_ROW_ID(+)
        AND ((T44.TEST_AGREE_FLG = 'N') AND (T44.CONTRACT_FLG = 'N'))
        order by T36.DEPT_NUM,T44.NAME
 ";
-            //AND T44.ROW_ID = '1-6W1VXR'
+            //AND T44.ROW_ID = '1-24A0HX'
 
             using (var cmd = new OracleCommand(sql, connection))
             {
@@ -250,11 +251,11 @@ namespace MigrateFokusToSF
                             contact_work_ph_num = reader["contact_work_ph_num"].ToString(),
                             billing_cell_phone = reader["billing_cell_phone"].ToString(),
                             contact_cell_phone = reader["contact_cell_phone"].ToString(),
-                            PriceType = reader["PriceType"].ToString(),
+                            PriceType = reader["PriceType"] is DBNull ? "N" : reader["PriceType"].ToString(),
+                            PrePaid = reader["PrePaid"] is DBNull ? "N" : reader["PrePaid"].ToString(),
                             PO_NUM = reader["PO_NUM"].ToString(),
                             SERVICE_FLG = reader["SERVICE_FLG"].ToString(),
                             VALID_FLG = reader["VALID_FLG"].ToString(),
-                            ALL_PROD_FLG = reader["ALL_PROD_FLG"].ToString(),
                             AMENDMENT = reader["AMENDMENT"].ToString(),
                             AGREE_NUM = reader["AGREE_NUM"].ToString(),
                             EFF_DATE = reader["EFF_DATE"] is DBNull ? default : Conversions.ToDate(reader["EFF_DATE"]),
@@ -339,7 +340,7 @@ namespace MigrateFokusToSF
        T35.CUST_STAT_CD	as billing_cust_stat_cd,
        T35.CELL_PH_NUM as billing_cell_phone,
        T15.PR_DEPT_OU_ID,
-       T44.ALL_PROD_FLG,
+       T44.ALL_PROD_FLG as PrePaid,
        T14.PR_DEPT_OU_ID,
        T44.X_AREA_COVERED,
        T36.DEPT_NUM as DEPNO,
@@ -504,9 +505,9 @@ namespace MigrateFokusToSF
                             KONTRAKT_DT = reader["signature_dt"].ToString(),
                             PDANOTAT = reader["VAL_ADD_PROG"].ToString(),
                             FPReferanse = reader["FPReferanse"].ToString(),
-                            ALL_PROD_FLG = reader["ALL_PROD_FLG"].ToString(),
                             EFF_DATE = Conversions.ToDate(reader["EFF_DATE"].ToString()),
-                            PriceType = reader["PriceType"].ToString()
+                            PrePaid = reader["PrePaid"] is DBNull ? "N" : reader["PrePaid"].ToString(),
+                            PriceType = reader["PriceType"] is DBNull ? "N" : reader["PriceType"].ToString()
                         };
 
                         result.Add(row);
@@ -785,6 +786,7 @@ namespace MigrateFokusToSF
             foreach (AvtaleRow rad in avtaler)
             {
                 nr += 1;
+                
                 if (rad.AvtaleNavn == "BIOS, Serviceavtale" || rad.AvtaleNavn == "Havnelageret, serviceavtale")
                 {
                     Debug.Print("Debug");
@@ -917,6 +919,11 @@ namespace MigrateFokusToSF
                         FkRowId = existingBilling.FkRowId
                     };
                     SaveSfContactAccount(obj, conn);
+                }
+                else if(existingBilling is not null)
+                {
+                    //Kan jag uppdatera kontaktens Sf_id här?
+
                 }
                 if (existingContact is not null && !string.IsNullOrEmpty(existingContact.SfContactId))
                 {
@@ -1056,13 +1063,14 @@ namespace MigrateFokusToSF
 
                     // Dim svar = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, fields, allOrNone:=True)
                     // Dim svar2 = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, fields2, allOrNone:=True)
-                    // --- 1️⃣ Payment type ---
-                    string bettype = "After";
 
-                    if (avtaleUpdate[0].ALL_PROD_FLG == "Y")
-                    {
-                        bettype = "In Advance";
-                    }
+                    // --- 1️⃣ Payment type ---  //Ja lägger till det direkt i uppdateringen
+                    //string bettype = "After";
+
+                    //if (avtaleUpdate[0].PrePaid == "Y")
+                    //{
+                    //    bettype = "In Advance";
+                    //}
 
 
                     // --- 2️⃣ Merge description fields ---
@@ -1072,19 +1080,19 @@ namespace MigrateFokusToSF
                     // --- 3️⃣ Business segment ---
                     string buseg = ConvertAvtalefagToEnglishString(fag, FagMap);
 
-                    string PriceType;
-                    if (avtaleUpdate[0].PriceType is null)
-                    {
-                        PriceType = "Fixed Price";
-                    }
-                    else if (avtaleUpdate[0].PriceType != "N")
-                    {
-                        PriceType = "T&M";
-                    }
-                    else
-                    {
-                        PriceType = "Fixed Price";
-                    }
+                    //string PriceType;
+                    //if (avtaleUpdate[0].PriceType is null)
+                    //{
+                    //    PriceType = "Fixed Price";
+                    //}
+                    //else if (avtaleUpdate[0].PriceType != "N")
+                    //{
+                    //    PriceType = "T&M";
+                    //}
+                    //else
+                    //{
+                    //    PriceType = "Fixed Price";
+                    //}
                     // {"StartDate", CDate(avtaleUpdate(0).KONTRAKT_DT).ToString("yyyy-MM-dd")},
                     // {"LastPriceAdjustmentDate__c",
                     // CDate(avtaleUpdate(0).EFF_DATE).ToString("yyyy-MM-dd")}
@@ -1114,7 +1122,7 @@ namespace MigrateFokusToSF
                             LogHelper.WriteLine($"  -- Kontraktdato er {startDato}.");
                         }
 
-                        var fields1 = new Dictionary<string, object>() { { "Name", rad.AvtaleNavn }, { "ContactId", ContactID }, { "BusinessSegment__c", buseg?.ToString() }, { "Term", 360 }, { "StartDate", startDato }, { "ContractType__c", "Service Contract" }, { "InvoicingMethod__c", PriceType }, { "OrderNumber__c", avtaleUpdate[0].PO_NUM.Replace("2-", "") }, { "PaymentMethod__c", bettype }, { "InvoiceFrequency__c", avtaleUpdate[0].AntFakturaer.ToString() }, { "CustomerReference__c", avtaleUpdate[0].FPReferanse }, { "Description", mergedText }, { "LastPriceAdjustmentDate__c", SfDateOrNothing(avtaleUpdate[0].EFF_DATE) } };
+                        var fields1 = new Dictionary<string, object>() { { "Name", rad.AvtaleNavn }, { "ContactId", ContactID }, { "AccountId", Accountid }, { "BusinessSegment__c", buseg?.ToString() }, { "Term", 360 }, { "StartDate", startDato }, { "ContractType__c", "Service Contract" }, { "OrderNumber__c", avtaleUpdate[0].PO_NUM.Replace("2-", "") }, { "InvoiceFrequency__c", avtaleUpdate[0].AntFakturaer.ToString() }, { "CustomerReference__c", avtaleUpdate[0].FPReferanse }, { "Description", mergedText }, { "LastPriceAdjustmentDate__c", SfDateOrNothing(avtaleUpdate[0].EFF_DATE) } };
                         // 
                         var svar1 = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, apiurl, ocpkey, fields1, allOrNone: true);
 
@@ -1533,7 +1541,7 @@ ORDER BY T16.PROD_CATG_CD";
 
             string compositeUrl = $"{apiurl}/salesforce/v1/composite";
 
-            string[] allowed = new[] { "Name", "ContactId", "StartDate", "BusinessSegment__c", "ContractType__c", "InvoicingMethod__c", "PaymentMethod__c", "CustomerReference__c", "InvoiceFrequency__c", "DeliveryTerms__c", "PriceAdjustmentShare__c", "Index__c", "Description", "LastPriceAdjustmentDate__c", "Term", "OrderNumber__c", "Location__c", "SpecialTerms" };
+            string[] allowed = new[] { "Name", "ContactId", "AccountId", "StartDate", "BusinessSegment__c", "ContractType__c", "InvoicingMethod__c", "PaymentMethod__c", "CustomerReference__c", "InvoiceFrequency__c", "DeliveryTerms__c", "PriceAdjustmentShare__c", "Index__c", "Description", "LastPriceAdjustmentDate__c", "Term", "OrderNumber__c", "Location__c", "SpecialTerms" };
 
             // Filtrer whitelist
             var body = new Dictionary<string, object>();
@@ -2458,6 +2466,7 @@ ORDER BY T16.PROD_CATG_CD";
                     LastName = rad.billinglastname,
                     Email = rad.billing_email_addr,
                     Phone = rad.billing_work_ph_num,
+                    CellPhone = rad.billing_cell_phone,
                     Title = rad.billing_job_title,
                     RowId = rad.billing_id,
                     Description = ""
@@ -2476,6 +2485,7 @@ ORDER BY T16.PROD_CATG_CD";
                     LastName = rad.contact_last_name,
                     Email = rad.contact_email_addr,
                     Phone = rad.contact_work_ph_num,
+                    CellPhone = rad.contact_cell_phone,
                     Title = rad.contact_job_title,
                     Description = ""
                 };

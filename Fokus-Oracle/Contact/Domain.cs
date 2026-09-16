@@ -15,6 +15,7 @@ namespace MigrateFokusToSF.Domain.Models
         public string LastName { get; set; }
         public string Email { get; set; }
         public string Phone { get; set; }
+        public string CellPhone { get; set; }
         public string Title { get; set; }
         public string Description { get; set; }
         public string AccountId { get; set; }
@@ -163,7 +164,7 @@ namespace MigrateFokusToSF.Domain.Models
         public string PDANOTAT { get; set; }
         public string FPReferanse { get; set; }
 
-        public string ALL_PROD_FLG { get; set; }
+        public string PrePaid { get; set; }
         public string PriceType { get; set; }
     }
 

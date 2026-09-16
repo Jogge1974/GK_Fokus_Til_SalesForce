@@ -4,10 +4,12 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using static MigrateFokusToSF.SfContactModule;
 using Oracle.ManagedDataAccess.Client;
+using SalesForce;
 
 namespace MigrateFokusToSF
 {
@@ -27,6 +29,9 @@ namespace MigrateFokusToSF
             public string OrderNumber__c { get; set; }
             public string ContractID { get; set; }
             public string ErrMsg { get; set; }
+            public string ByggId { get; set; }
+            public string InvoicingMethod__c { get; set; }
+            public string PaymentMethod__c { get; set; }
         }
         public class DpProject
         {
@@ -59,6 +64,57 @@ namespace MigrateFokusToSF
             public string RowId { get; set; }
             public string ErrorMsg { get; set; }
         }
+
+        /// <summary>
+        /// Hämtar ett ServiceContract från Salesforce med dess Salesforce-id.
+        /// Returnerar null om posten inte finns.
+        /// </summary>
+        public static async Task<SalesForce.ServiceContract> GetServiceContractByIdAsync(string sfToken,string id,string ocpkey,string apiurl)
+        {
+            if (string.IsNullOrWhiteSpace(sfToken))
+                return null;
+            if (string.IsNullOrWhiteSpace(id))
+                return null;
+            if (string.IsNullOrWhiteSpace(ocpkey))
+                return null;
+            if (string.IsNullOrWhiteSpace(apiurl))
+                return null;
+
+            using (var client = new HttpClient())
+            using (var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"{apiurl.TrimEnd('/')}/salesforce/v1/sobjects/ServiceContract/{Uri.EscapeDataString(id)}"))
+            {
+                request.Headers.Authorization =
+                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", sfToken);
+                request.Headers.Add("Ocp-apim-subscription-key", ocpkey);
+
+                using (var response = await client.SendAsync(request))
+                {
+                    if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                        return null;
+
+                    string json = await response.Content.ReadAsStringAsync();
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        throw new HttpRequestException(
+                            $"Kunde inte hämta ServiceContract '{id}'. " +
+                            $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {json}");
+                    }
+
+                    var contract = JsonSerializer.Deserialize<SalesForce.ServiceContract>(
+                        json,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                    if (contract is null)
+                        throw new JsonException($"Salesforce returnerade ett tomt ServiceContract för id '{id}'.");
+
+                    return contract;
+                }
+            }
+        }
+
         private static DpProject GetDpProjectByProjectId(SqlConnection conn, string projectId, string companyId)
         {
 
@@ -165,7 +221,7 @@ namespace MigrateFokusToSF
                         ContactId = contactid,
                         CostCenterId__c = b.DEPNO,
                         OwnerId = ownerId,
-                        OrderNumber__c = b.PO_NUM.Replace("2-", "")
+                        OrderNumber__c = b.PO_NUM.Replace("2-", ""),
                     };
 
                     if (dp is not null)
@@ -175,6 +231,17 @@ namespace MigrateFokusToSF
                     else
                     {
                         @record.ErrMsg = "No DP Project match";
+                    }
+
+                    if (b.PriceType == "Y")
+                    {
+                        @record.InvoicingMethod__c = "T&M";
+                        @record.PaymentMethod__c = null;
+                    }
+                    else if (b.PriceType == "N")
+                    {
+                        @record.InvoicingMethod__c = "Fixed Price";
+                        @record.PaymentMethod__c = b.PrePaid == "Y" ? "In Advance" : "After";
                     }
 
                     var result = PostServiceContractAsync(sfToken, @record, ocpKey, prodUrl).GetAwaiter().GetResult();
@@ -189,11 +256,48 @@ namespace MigrateFokusToSF
 
                 else
                 {
-                    if (existing.ContactId is null)
+                    var salesforceAvtale = GetServiceContractByIdAsync(sfToken, existing.ContractID, ocpKey, prodUrl).GetAwaiter().GetResult();
+
+                    if (salesforceAvtale is not null)
+                    {
+                        bool changes = false;
+                        if (b.PriceType == "Y" && salesforceAvtale.InvoicingMethod__c != "T&M")
+                        {
+                            salesforceAvtale.InvoicingMethod__c = "T&M";
+                            salesforceAvtale.PaymentMethod__c = null;
+                            changes = true;
+                        }
+                        else if (b.PriceType == "N" && salesforceAvtale.InvoicingMethod__c != "Fixed Price")
+                        {
+                            salesforceAvtale.InvoicingMethod__c = "Fixed Price";
+                            salesforceAvtale.PaymentMethod__c = b.PrePaid == "Y" ? "In Advance" : "After";
+                            changes = true;
+                        }
+                        else if (b.PriceType == "N" && salesforceAvtale.InvoicingMethod__c == "Fixed Price")
+                        {
+                            if (b.PrePaid == "Y" && salesforceAvtale.PaymentMethod__c != "In Advance")
+                            {
+                                salesforceAvtale.PaymentMethod__c = "In Advance";
+                                changes = true;
+                            }
+                            else if (b.PrePaid == "N" && salesforceAvtale.PaymentMethod__c != "After")
+                            {
+                                salesforceAvtale.PaymentMethod__c = "After";
+                                changes = true;
+                            }
+                        }
+                        if (changes) 
+                        { 
+                            var svar = PatchServiceContractAsync2(sfToken, salesforceAvtale, ocpKey, prodUrl).GetAwaiter().GetResult();
+                        }
+                    }
+
+
+                    if (existing.ContactId is null || string.IsNullOrEmpty(existing.ByggId))
                     {
                         var dp = GetDpProjectByProjectId(conn, b.PO_NUM.Replace("2-", ""), b.GK_SELSKAP);
 
-                        var @record = new SfAvtaleRecord()
+                            var @record = new SfAvtaleRecord()
                         {
                             AvtaleId = b.AVTALEID,
                             ContactId = contactid,
@@ -205,7 +309,8 @@ namespace MigrateFokusToSF
                             ErrMsg = null,
                             ContractID = existing.ContractID,
                             StartDate = dp is not null && !string.IsNullOrEmpty(dp.DateFrom) ? DateTime.Parse(dp.DateFrom).ToString("yyyy-MM-dd") : existing.StartDate,
-                            Term = existing.Term
+                            Term = existing.Term,
+                            ByggId = b.BYGGID
                         };
                         if (dp is not null)
                         {
@@ -281,7 +386,7 @@ namespace MigrateFokusToSF
 
             string sql = @"MERGE tbl_sf_avtale AS tgt
 USING (SELECT @avtaleid AS avtaleid, @name AS name, @AccountId AS AccountId, @ContactId AS ContactId, @CostCenterId__c AS CostCenterId__c, @OwnerID AS OwnerID, @StartDate AS StartDate,
-@Term AS Term, @OrderNumber__c AS OrderNumber__c, @ContractID AS ContractID, @errmsg AS errmsg, @created AS created, @updated AS updated) AS src
+@Term AS Term, @OrderNumber__c AS OrderNumber__c, @ContractID AS ContractID, @errmsg AS errmsg, @created AS created, @updated AS updated, @byggId AS byggId) AS src
 ON tgt.avtaleid = src.avtaleid
 WHEN MATCHED THEN UPDATE SET
 name=src.name,
@@ -294,13 +399,14 @@ Term=src.Term,
 OrderNumber__c=src.OrderNumber__c,
 ContractID=src.ContractID,
 errmsg=src.errmsg,
-updated=src.updated
+updated=src.updated,
+byggId=src.byggId
 WHEN NOT MATCHED THEN INSERT
 (avtaleid,name,AccountId,ContactId,CostCenterId__c,OwnerID,StartDate,
-Term,OrderNumber__c,ContractID,errmsg,created,updated)
+Term,OrderNumber__c,ContractID,errmsg,created,updated, byggId)
 VALUES
 (src.avtaleid,src.name,src.AccountId,src.ContactId,src.CostCenterId__c,src.OwnerID,src.StartDate,
-src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);";
+src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,src.byggId);";
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -318,6 +424,7 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);"
                 cmd.Parameters.AddWithValue("@errmsg", (object)@record.ErrMsg ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("@created", DateTime.Now);
                 cmd.Parameters.AddWithValue("@updated", DateTime.Now);
+                cmd.Parameters.AddWithValue("@byggId", string.IsNullOrEmpty(@record.ByggId) ? global::System.DBNull.Value : @record.ByggId);
 
                 await cmd.ExecuteNonQueryAsync();
             }
@@ -349,7 +456,9 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);"
                         @record.ContactId,
                         @record.CostCenterId__c,
                         OwnerID = @record.OwnerId,
-                        @record.StartDate
+                        @record.StartDate,
+                        @record.InvoicingMethod__c,
+                        @record.PaymentMethod__c
                     }
                 }
             }
@@ -468,7 +577,7 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);"
             }
 
         }
-        private async static Task<ServiceContractResult> PostServiceContractAsync2(string sfToken, SfAvtaleRecord @record, string ocpkey, string apiurl)
+        private async static Task<ServiceContractResult> PatchServiceContractAsync2(string sfToken, ServiceContract sfAvtale, string ocpkey, string apiurl)
         {
 
             using (var client = new HttpClient())
@@ -484,17 +593,13 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);"
                     compositeRequest = new[] {
                 new
                         {
-                    @method = "POST",
-                    url = "/services/data/v62.0/sobjects/ServiceContract",
-                    referenceId = "ContractRef",
+                    @method = "PATCH",
+                    url = $"/services/data/v62.0/sobjects/ServiceContract/{sfAvtale.Id}",
+                    referenceId = "ServiceContractRef",
                     body = new
                             {
-                        @record.Name,
-                        @record.AccountId,
-                        @record.ContactId,
-                        @record.CostCenterId__c,
-                        OwnerID = @record.OwnerId,
-                        @record.StartDate
+                        sfAvtale.InvoicingMethod__c,
+                        sfAvtale.PaymentMethod__c
                     }
                 }
             }
@@ -505,11 +610,11 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);"
                 string json = await response.Content.ReadAsStringAsync();
                 var doc = JsonDocument.Parse(json);
 
-                string id = doc.RootElement.GetProperty("compositeResponse")[0].GetProperty("body").GetProperty("id").GetString();
+                int httpCode = doc.RootElement.GetProperty("compositeResponse")[0].GetProperty("httpStatusCode").GetInt32();
 
                 return new ServiceContractResult()
                 {
-                    RowId = id,
+                    RowId = httpCode.ToString(),
                     ErrorMsg = null
                 };
 
@@ -518,5 +623,30 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated);"
 
 
 
+    }
+}
+
+namespace SalesForce
+{
+    /// <summary>
+    /// Ett ServiceContract-objekt från Salesforce. Okända Salesforce-fält
+    /// sparas i AdditionalFields så att inget i API-svaret går förlorat.
+    /// </summary>
+    public class ServiceContract
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string AccountId { get; set; }
+        public string ContactId { get; set; }
+        public string CostCenterId__c { get; set; }
+        public string OwnerId { get; set; }
+        public DateTime? StartDate { get; set; }
+        public int? Term { get; set; }
+        public string Status { get; set; }
+        public string InvoicingMethod__c { get; set; }
+        public string PaymentMethod__c { get; set; }
+
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement> AdditionalFields { get; set; }
     }
 }

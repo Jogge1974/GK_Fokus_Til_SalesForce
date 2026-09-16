@@ -13,6 +13,7 @@ using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using static MigrateFokusToSF.sfAssets;
 using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace MigrateFokusToSF
@@ -518,7 +519,7 @@ WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "'";
-                //cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "' and avtaleId='1-I8TVE2'";
+                //cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "' and avtaleid='1-8SGV8S'";
 
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -813,22 +814,38 @@ WHEN NOT MATCHED THEN INSERT (
 
                 foreach (SiebelAgreementItemRow lineItem in lineItems)
                 {
-                    SfContractLineItemRow sfLineItem = GetSfContractLineItem(conn, lineItem.LN_ROW_ID);
+                    var costLines = GetSiebelAgreementItemsCost(oracleConn, new[] { lineItem.LN_ROW_ID });
 
-                    if (sfLineItem != null)
+                    foreach(var cost in costLines)
                     {
-                        string assetId = GetSfAssetRecord(conn, lineItem.ASSET_ID).asset_sf_id;
-                        var bodyData = new Dictionary<string, object>
+                        SfContractLineItemRow sfLineItem = GetSfContractLineItem(conn, cost.LN_ROW_ID);
+
+                        if (sfLineItem != null)
+                        {
+                            var asset = GetSfAssetRecord(conn, lineItem.ASSET_ID);
+                            string assetId = asset.asset_sf_id;
+
+                            if (assetId == null) {   // - kan vi ta reda på det och uppdatera?
+                                List<SalesforceAsset> sfassets= sfAssets.GetSalesforceAsset(lineItem.OWNER_ASSET_NUM, asset.LocationId, token, ocpkey, apiurl);
+                                if(sfassets != null && sfassets.Count == 1)
+                                {
+                                    assetId = sfassets.First().Id;
+                                    sfAssets.UpdateLocalAssetSalesForceId(conn, lineItem.ASSET_ID, assetId);
+                                }
+                            }
+
+                            var bodyData = new Dictionary<string, object>
                         {
                             { "AssetId", assetId }
                         };
 
-                        string res = PostUpdateServiceContractLineItem(token, ocpkey, apiurl, sfLineItem.LineItemID, bodyData);
-                    }
-                    else
-                    {
-                        LogHelper.WriteLine($"Contract: {contract.name} {contract.OrderNumber__c} - Avtalslinje {lineItem.LN_ROW_ID} finns inte i Salesforce");
-                        continue;
+                            string res = PostUpdateServiceContractLineItem(token, ocpkey, apiurl, sfLineItem.LineItemID, bodyData);
+                        }
+                        else
+                        {
+                            LogHelper.WriteLine($"Contract: {contract.name} {contract.OrderNumber__c} - Avtalslinje {lineItem.LN_ROW_ID} finns inte i Salesforce");
+                            continue;
+                        }
                     }
                 }
 
@@ -1004,9 +1021,12 @@ WHEN NOT MATCHED THEN INSERT (
                     }
                     else
                     {
+                        var tbl_sf_asset = sfAssets.GetSfAssetRecord(conn, ln.ASSET_ID);
+                        string assetId = tbl_sf_asset?.asset_sf_id;
+
                         string prodName2 = GetSfProduct(ln.T13Name, ln.Prod_Catg_CD);
                         var prodId = GetSFProduct2Id(prodName2, token, ocpkey, apiurl);
-                        bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)ln.QTY_REQ, (decimal)ln.EST_REV_AMT, (decimal)ln.EST_COST_AMT, prodId.Id, true);
+                        bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)ln.QTY_REQ, (decimal)ln.EST_REV_AMT, (decimal)ln.EST_COST_AMT, prodId.Id, assetId, true);
                     }
                     string prodName = GetSfProduct(ln.T13Name, ln.Prod_Catg_CD);
                     if (prodName == "n/a")
@@ -1094,7 +1114,7 @@ WHEN NOT MATCHED THEN INSERT (
             return report;
 
         }
-        public static bool CheckAndPatchContractLineItem(string apiUrl, string sfToken, string ocpKey, string id, decimal quantity, decimal unitPrice, decimal costPrice, string productid, bool productcheck)
+        public static bool CheckAndPatchContractLineItem(string apiUrl, string sfToken, string ocpKey, string id, decimal quantity, decimal unitPrice, decimal costPrice, string productid, string assetId, bool productcheck)
         {
 
             using (var client = new HttpClient())
@@ -1107,7 +1127,7 @@ WHEN NOT MATCHED THEN INSERT (
                 // 1 SOQL QUERY
                 // ---------------------------------
 
-                string soql = $"SELECT Quantity,UnitPrice,CostPrice__c,Product2Id,ActualQuantity__c,ActualCost__c FROM ContractLineItem WHERE Id='{id}'";
+                string soql = $"SELECT Quantity,UnitPrice,CostPrice__c,Product2Id,AssetId,ActualQuantity__c,ActualCost__c FROM ContractLineItem WHERE Id='{id}'";
 
                 string url = $"{apiUrl}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
 
@@ -1136,6 +1156,7 @@ WHEN NOT MATCHED THEN INSERT (
                 //decimal sfActualQuantity = rec["ActualQuantity__c"].ToObject<decimal>();
                 //decimal sfActualCost = rec["ActualCost__c"].ToObject<decimal>();
                 string sfProduct = rec["Product2Id"].ToObject<string>();
+                string sfAssetId = rec["AssetId"].ToObject<string>();
 
                 // ---------------------------------
                 // 2 CHECK MISMATCH
@@ -1150,7 +1171,7 @@ WHEN NOT MATCHED THEN INSERT (
 
 
                 //else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice && sfActualQuantity == quantity && sfActualCost == costPrice)
-                else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice)
+                else if (sfAssetId == assetId && sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice)
                 {
 
                     return false;
@@ -1180,6 +1201,7 @@ WHEN NOT MATCHED THEN INSERT (
                                                                                       //, new JProperty("ActualQuantity__c", quantity)
                                                                                       , new JProperty("UnitPrice", unitPrice)
                                                                                       , new JProperty("CostPrice__c", costPrice)
+                                                                                      , new JProperty("AssetId", assetId)
                                                                                       //, new JProperty("ActualCost__c", costPrice)
                                                                              )
                                                                      )
@@ -1253,9 +1275,14 @@ WHEN NOT MATCHED THEN INSERT (
                 {
                     prodName2 = GetSfProduct(ln.T13Name, ln.Prod_Catg_CD);
                 }
+
+                //Get tbl_sf_asset
+                var tbl_sf_asset = sfAssets.GetSfAssetRecord(conn, ln.ASSET_ID);
+                string assetId = tbl_sf_asset?.asset_sf_id;
+
                 var prodId = GetSFProduct2Id(prodName2, token, ocpkey, apiurl);
                 Debug.Print($"LineItem: {ln.T13Name}|{ln.Prod_Catg_CD}|{cost.T13Name} -> ({cost.T13Name}|{ln.Prod_Catg_CD}) {prodName2} {prodId.Id} ");
-                bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)cost.QTY_REQ, (decimal)cost.totalcost, (decimal)cost.costprassignment, prodId.Id, false);
+                bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)cost.QTY_REQ, (decimal)cost.totalcost, (decimal)cost.costprassignment, prodId.Id, assetId, false);
                 return report;
             }
 

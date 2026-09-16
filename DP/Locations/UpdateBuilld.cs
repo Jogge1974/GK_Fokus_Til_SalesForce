@@ -1,3 +1,7 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic;
+using Microsoft.VisualBasic.CompilerServices;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -5,10 +9,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic;
-using Microsoft.VisualBasic.CompilerServices;
-using Newtonsoft.Json.Linq;
+using System.Threading.Tasks;
 
 namespace MigrateFokusToSF
 {
@@ -21,6 +22,8 @@ namespace MigrateFokusToSF
         public string Externalid__c { get; set; }
 
         public string locationType { get; set; }
+        public string Sf_bygg_id { get; set; }
+        public string CountryCode { get; set; }
 
     }
 
@@ -48,7 +51,10 @@ namespace MigrateFokusToSF
                     Name = reader["StreetName"].ToString(),
                     Bygg_Row_id = reader["bygg_row_id"].ToString(),
                     locationType = reader["locationType"].ToString(),
-                    Externalid__c = reader["ExternalID__c"] is DBNull ? null : reader["ExternalID__c"].ToString()
+                    Externalid__c = reader["ExternalID__c"] is DBNull ? null : reader["ExternalID__c"].ToString(),
+                    Sf_bygg_id = reader["bygg_sf_id"].ToString(),
+                    CountryCode = reader["CountryCode"].ToString()
+
                 });
             reader.Close();
             return result;
@@ -369,11 +375,11 @@ WHEN NOT MATCHED THEN INSERT ({insertColumns}) VALUES ({sourceValues});";
                 {
                     var response = client.GetAsync(requestUri).GetAwaiter().GetResult();
                     response.EnsureSuccessStatusCode();
-
+                    
                     // Read JSON body
                     string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     var doc = JsonDocument.Parse(json);
-
+                     
                     // PowerShell: $data += ConvertFrom-Json
                     if (doc.RootElement.ValueKind == JsonValueKind.Array)
                     {
@@ -466,6 +472,35 @@ WHERE
             }
 
         }
+        public static async Task<JObject> GetDPByggAsync(string byggid, string ocpkey, string token, string url)
+        {
+            // Validering
+            if (string.IsNullOrWhiteSpace(byggid) || byggid == "")
+                throw new ArgumentException("byggid kan inte vara tom", nameof(byggid));
+
+            string uri = url + "/buildingdataplatform/v1/Buildings/" + byggid;
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Clear();
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", ocpkey);
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Ocp-Apim-Trace", "true");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("api-version", "1");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+
+                try
+                {
+                    string responseJson = await client.GetStringAsync(uri);
+                    return JObject.Parse(responseJson);
+                }
+                catch (HttpRequestException ex)
+                {
+                    // Logga eller hantera specifikt
+                    LogHelper.WriteLine($"Misslyckades att hämta byggning {byggid} från API. {ex.Message}");
+                    return null;
+                }
+            }
+        }
         private static string GetBuildingType(string buildingType)
         {
 
@@ -538,6 +573,7 @@ WHERE
         {
             // Uppdaterar tbl_dP_Bygg med nya Bygg som kommit in till Dataplattformen
             GetAllDPBuildings(ocpkey, token, url, conn);
+
             // Uppdaterar SystemIdReferenser i Dataplattformen
             UpdateDP_ByggSystemID(ocpkey, token, url, conn, env);
         }
@@ -567,25 +603,29 @@ WHERE
 
 
             var Byggdata = Get_SFBuildings(conn);
+
+            int counter = 0;
+
             foreach (var bygg in Byggdata)
             {
-
-
-
                 var dPBygg = Get_dPByggByID(conn, bygg.Bygg_Row_id);
 
                 if (dPBygg is not null)
                 {
 
 
-                    var Bygget = new List<string>();
-                    var ByggDt = Locations1.GetByggRecord(conn, bygg.Bygg_Row_id);
-                    Bygget.Add(ByggDt.ByggSfId.ToString());
+                    //var Bygget = new List<string>();
+                    //var ByggDt = Locations1.GetByggRecord(conn, bygg.Bygg_Row_id);
+                    //Bygget.Add(ByggDt.ByggSfId.ToString());
                     // ByggRes.SfId = ByggDt.ByggSfId
                     // byggeneRes.Add(ByggRes)
-                    var Svar = Locations1.SyncBatchAsync(conn, Bygget, sfToken, ocpkey, url);
+                    var Svar = Locations1.SyncByggAsync(conn, bygg.Sf_bygg_id, sfToken, ocpkey, url);
 
-
+                    if (string.IsNullOrEmpty(Svar))
+                    {
+                        LogHelper.WriteLine($"Bygget {bygg.Sf_bygg_id}, {bygg.Name} saknas i SalesForce");
+                        continue;
+                    }
 
                     cnt += 1;
                     Console.Write($" {cnt.ToString("0000")} Bygg : " + bygg.Name);
@@ -622,7 +662,7 @@ WHERE
                         }
                     }
 
-                    string newCountry = ByggDt.ByggCountryCode;
+                    string newCountry = bygg.CountryCode;
                     bool newIsActive = true;
 
                     string currentCountry = dPBygg["countryCode"] is DBNull ? null : dPBygg["countryCode"].ToString();
@@ -699,11 +739,19 @@ WHERE
                         // )
 
                         // Hent eksisterende objekt fra API
-                        var dpBygg3 = GetDPBygg(Conversions.ToString(dPBygg["id"]), ocpkey, token, url);
+                        if(dPBygg["id"].ToString() == "0070badb-4366-4914-b251-963f7a946e95")
+                        {
+                            var x = GetDPByggAsync(Conversions.ToString(dPBygg["id"]), ocpkey, token, url).Result;
+                        }
+                        var dpBygg3 = GetDPByggAsync(Conversions.ToString(dPBygg["id"]), ocpkey, token, url).Result;
 
                         JObject ByggObj = null;
 
-                        if (dpBygg3 is JObject)
+                        if (dpBygg3 is null)
+                        {
+                            continue;
+                        }
+                        else if (dpBygg3 is JObject)
                         {
                             ByggObj = dpBygg3;
                         }

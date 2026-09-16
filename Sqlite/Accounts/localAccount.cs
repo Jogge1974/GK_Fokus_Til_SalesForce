@@ -22,7 +22,6 @@ namespace MigrateFokusToSF
             SELECT *
             FROM tbl_sf_accounts
             WHERE Id LIKE @prefix
-            order by Name
         ";
 
             using (var cmd = new SqlCommand(sql, conn))

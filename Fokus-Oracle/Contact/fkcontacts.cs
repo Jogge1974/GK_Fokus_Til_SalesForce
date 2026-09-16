@@ -6,6 +6,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -48,11 +49,18 @@ namespace MigrateFokusToSF
                     continue;
                 }
 
-                string existing = FindExisting(conn, c.FkRowId);
+                //string existing = FindExisting(conn, c.FkRowId);
+                List<SfContactRow> existing = GetExisting(conn, c.FkRowId);
+                
                 var mailToUse = apiurl.Contains("-test") ? MigrateAccount.ConvertToInvalidEmail(c.Email, c.FirstName + "." + c.LastName) : MakeSafeEmail(c.Email);
                 var sfContact = GetContact(conn, mailToUse, ocpkey, apiurl, sfToken);
 
-                if (string.IsNullOrEmpty(existing) && string.IsNullOrEmpty(sfContact?["Id"]?.ToString()))
+                if(existing.Count > 1)
+                {
+                    LogHelper.WriteLine($"Det finns multipla rader för en och samma kontakt i tbl_sf_contact och fk_rowid: {c.FkRowId}. INGEN UPPDATERING GÖRS!");
+                    continue;
+                }
+                if ((sfContact is null && !mailToUse.EndsWith("invalid")) || (existing.Count == 0 && string.IsNullOrEmpty(sfContact?["Id"]?.ToString())))
                 {
                     // c.Billing = 0
                     var res = CreateContact(conn, c, ocpkey, apiurl, sfToken);
@@ -87,9 +95,10 @@ namespace MigrateFokusToSF
                         SaveSfContact(conn, c);
                     }
                 }
-                else
+                else if(existing.Count == 1)
                 {
-                    var res = UpdateContact(conn, existing, c, ocpkey, apiurl, sfToken);
+                    SfContactRow tbl_contact_row = existing.First();
+                    var res = UpdateContactInclPhone(conn, tbl_contact_row, c, ocpkey, apiurl, sfToken);
                     if (c.Billing is { } arg3 && arg3 == 1)
                     {
                         var Role = new SfContactRole();
@@ -358,6 +367,147 @@ namespace MigrateFokusToSF
             }
         }
 
+        private static SfResult UpdateContactInclPhone(SqlConnection conn, SfContactRow tbl_sf_contactrow, SfContactRow c, string ocpkey, string apiurl, string sfToken)
+        {
+
+            string token2 = MigrateAccount.GetSalesforceTokenProd();
+
+            using (var client = new HttpClient())
+            {
+
+                // === HEADERS ===
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+                client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+                // 👇 VIKTIG: Authorization SKAL settes slik
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token2);
+
+                // =========================================================
+                // 1. GET eksisterende kontakt fra Salesforce
+                // =========================================================
+                var getResp = client.GetAsync($"{apiurl}/salesforce/v1/sobjects/contact/{tbl_sf_contactrow.SfContactId}").Result;
+
+                string getBody = getResp.Content.ReadAsStringAsync().Result;
+
+                if (!getResp.IsSuccessStatusCode)
+                {
+                    c.ErrorMsg = "GET failed: " + getBody;
+                    SaveSfContact(conn, c);
+                    return new SfResult() { ErrorMsg = c.ErrorMsg };
+                }
+
+                var sfObj = JObject.Parse(getBody);
+
+                // =========================================================
+                // 2. Diff – bygg PATCH-body
+                // =========================================================
+                var patch = new JObject();
+
+                string sfFirstName = sfObj["FirstName"]?.ToString();
+                string sfLastName = sfObj["LastName"]?.ToString();
+                string sfEmail = sfObj["Email"]?.ToString();
+                string sfDescription = sfObj["Description"]?.ToString();
+                string sfName = sfObj["Name"]?.ToString();
+                string sfAccountID = sfObj["AccountId"]?.ToString();
+                string sfOwnerID = sfObj["OwnerId"]?.ToString();
+                string sfPhone = sfObj["Phone"]?.ToString();
+                string sfCellPhone = sfObj["MobilePhone"]?.ToString();
+
+                string epost;
+
+                if (apiurl.Contains("-test"))
+                {
+                    epost = MigrateAccount.ConvertToInvalidEmail(c.Email, c.FirstName + "." + c.LastName);
+                }
+                else
+                {
+                    epost = MakeSafeEmail(c.Email);
+                }
+
+                string desiredName = $"{c.FirstName} {c.LastName}".Trim();
+
+                if ((N(sfFirstName) ?? "") != (N(c.FirstName) ?? ""))
+                    patch["FirstName"] = c.FirstName;
+                if ((N(sfLastName) ?? "") != (N(c.LastName) ?? ""))
+                    patch["LastName"] = c.LastName;
+                if ((N(sfEmail) ?? "") != (N(epost) ?? ""))
+                    patch["Email"] = epost;
+                if ((N(sfDescription) ?? "") != (N(c.Description) ?? ""))
+                    patch["Description"] = c.Description;
+                if (string.IsNullOrEmpty(sfPhone) && !string.IsNullOrEmpty(N(c.Phone)))
+                    patch["Phone"] = c.Phone;
+                if (string.IsNullOrEmpty(sfCellPhone) && !string.IsNullOrEmpty(N(c.CellPhone)))
+                    patch["MobilePhone"] = c.CellPhone;
+                // If N(sfName) <> desiredName Then patch("Name") = desiredName
+
+                // =========================================================
+                // 3. Ingen endringer → ferdig
+                // =========================================================
+                if (patch.Count == 0)
+                {
+                    c.ErrorMsg = null;
+                    c.SfContactId = tbl_sf_contactrow.SfContactId;
+                    c.SfAccountId = sfAccountID;
+                    c.OwnerId = sfOwnerID;
+                    SaveSfContact(conn, c);
+                    return new SfResult() { SfId = tbl_sf_contactrow.SfContactId };
+                }
+
+                // =========================================================
+                // 4. Composite PATCH (POST)
+                // =========================================================
+                var compositeBody = new JObject(new JProperty("allOrNone", false), new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", "PATCH"), new JProperty("url", $"/services/data/v62.0/sobjects/Contact/{tbl_sf_contactrow.SfContactId}"), new JProperty("referenceId", "updateContact"), new JProperty("body", patch)))));
+
+                var compositeContent = new StringContent(compositeBody.ToString(Formatting.None), Encoding.UTF8, "application/json");
+
+                var compResp = client.PostAsync($"{apiurl}/salesforce/v1/composite", compositeContent).Result;
+
+                string compBody = compResp.Content.ReadAsStringAsync().Result;
+
+                // =========================================================
+                // 5. Tolke composite-respons
+                // =========================================================
+                if (compResp.IsSuccessStatusCode)
+                {
+
+                    var compObj = JObject.Parse(compBody);
+                    var compResult = compObj["compositeResponse"][0];
+                    int statusCode = compResult["httpStatusCode"].Value<int>();
+
+                    if (statusCode >= 200 && statusCode < 300)
+                    {
+                        c.ErrorMsg = null;
+                        c.SfContactId = tbl_sf_contactrow.SfContactId;
+                        c.SfAccountId = sfAccountID;
+                        c.OwnerId = sfOwnerID;
+                        SaveSfContact(conn, c);
+                        return new SfResult() { SfId = tbl_sf_contactrow.SfContactId };
+                    }
+                    else
+                    {
+                        string err = compResult["body"]?.ToString();
+                        c.ErrorMsg = "Composite PATCH failed: " + err;
+                        c.SfContactId = tbl_sf_contactrow.SfContactId;
+                        c.SfAccountId = sfAccountID;
+                        c.OwnerId = sfOwnerID;
+                        SaveSfContact(conn, c);
+                        return new SfResult() { ErrorMsg = c.ErrorMsg };
+                    }
+                }
+
+                else
+                {
+                    c.ErrorMsg = "Composite call failed: " + compBody;
+                    c.SfContactId = tbl_sf_contactrow.SfContactId;
+                    c.SfAccountId = sfAccountID;
+                    c.OwnerId = sfOwnerID;
+                    SaveSfContact(conn, c);
+                    return new SfResult() { ErrorMsg = c.ErrorMsg };
+                }
+
+            }
+        }
+
         private static JObject GetContact(SqlConnection conn, string value, string ocpkey, string apiurl, string sfToken)
         {
 
@@ -430,6 +580,8 @@ namespace MigrateFokusToSF
                         OwnerId = null,        // sett hvis du har det i payload
                         CostCenterNo = null,   // sett hvis du har det i payload
                         Email = c.Email,
+                        Phone = c.Phone,
+                        CellPhone = c.CellPhone,
                         ErrorMsg = null        // ✅ suksess
                     };
 
@@ -497,6 +649,39 @@ namespace MigrateFokusToSF
 
         }
 
+        private static List<SfContactRow> GetExisting(SqlConnection conn, string fkRowId)
+        {
+
+            using (var cmd = new SqlCommand($"SELECT * FROM tbl_sf_contact WHERE fk_rowid = '{fkRowId}'", conn))
+            {
+                var reader = cmd.ExecuteReader();
+
+                var result = new List<SfContactRow>();
+
+                while (reader.Read())
+                    result.Add(new SfContactRow()
+                    {
+                        RowId = reader["row_id"].ToString(),
+                        SfContactId = reader["sf_contactid"].ToString(),
+                        FirstName = reader["firstname"].ToString(),
+                        LastName = reader["lastname"].ToString(),
+                        SfAccountId = reader["sf_accountid"].ToString(),
+                        FkRowId = reader["fk_rowid"].ToString(),
+                        OwnerId = reader["ownerid"].ToString(),
+                        Email = reader["email"].ToString(),
+                        Billing = reader["billing"] is DBNull ? null : Convert.ToInt32(reader["billing"].ToString()),
+                        Contact = reader["contact"] is DBNull ? null : Convert.ToInt32(reader["contact"].ToString()),
+                        Phone = reader["phone"].ToString(),
+                        CellPhone = reader["cellphone"].ToString()
+                    });
+                reader.Close();
+                
+                return result;
+            }
+
+        }
+
+
         private static string FindExistingv2(SqlConnection conn, string fkRowId)
         {
 
@@ -533,10 +718,12 @@ namespace MigrateFokusToSF
             @ownerid AS ownerid,
             @costcenterno AS costcenterno,
             @email AS email,
+            @phone AS phone,
+            @cellphone AS cellphone,
             @upd AS lastupdated,
             @billing AS billing,
             @contact AS contact
-        ) AS src(row_id, sf_contactid, firstname, lastname, sf_accountid, description, errormsg, fk_rowid, ownerid, costcenterno, email, lastupdated, billing, contact)
+        ) AS src(row_id, sf_contactid, firstname, lastname, sf_accountid, description, errormsg, fk_rowid, ownerid, costcenterno, email, phone, cellphone, lastupdated, billing, contact)
         ON tgt.fk_rowid = src.fk_rowid AND tgt.row_id = src.row_id
         WHEN MATCHED THEN UPDATE SET
             sf_contactid = src.sf_contactid,
@@ -550,11 +737,13 @@ namespace MigrateFokusToSF
             contact      = src.contact,
             costcenterno = src.costcenterno,
             email        = src.email,
+            phone        = src.phone,
+            cellphone    = src.cellphone,
             lastupdated  = src.lastupdated
         WHEN NOT MATCHED THEN INSERT (
-            row_id, sf_contactid, firstname, lastname, sf_accountid, description, errormsg, fk_rowid, ownerid, costcenterno, email, lastupdated, billing, contact
+            row_id, sf_contactid, firstname, lastname, sf_accountid, description, errormsg, fk_rowid, ownerid, costcenterno, email, phone, cellphone, lastupdated, billing, contact
         ) VALUES (
-            src.row_id, src.sf_contactid, src.firstname, src.lastname, src.sf_accountid, src.description, src.errormsg, src.fk_rowid, src.ownerid, src.costcenterno, src.email, src.lastupdated, src.billing, src.contact
+            src.row_id, src.sf_contactid, src.firstname, src.lastname, src.sf_accountid, src.description, src.errormsg, src.fk_rowid, src.ownerid, src.costcenterno, src.email, src.phone, src.cellphone, src.lastupdated, src.billing, src.contact
         );
     ", conn))
             {
@@ -573,7 +762,8 @@ namespace MigrateFokusToSF
                 cmd.Parameters.AddWithValue("@costcenterno", row.CostCenterNo ?? (object)DBNull.Value);
                 cmd.Parameters.AddWithValue("@upd", DateTime.Now.ToString());
                 cmd.Parameters.AddWithValue("@email", row.Email ?? (object)DBNull.Value);
-
+                cmd.Parameters.AddWithValue("@phone", row.Phone.Substring(0, Math.Min(49, row.Phone.Length)) ?? (object)DBNull.Value);
+                cmd.Parameters.AddWithValue("@cellphone", row.CellPhone.Substring(0, Math.Min(49, row.CellPhone.Length)) ?? (object)DBNull.Value);
                 cmd.ExecuteNonQuery();
             }
         }
