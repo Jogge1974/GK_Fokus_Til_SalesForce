@@ -14,11 +14,11 @@ namespace MigrateFokusToSF
         {
 
             // Hovedjobb – én av: Avtale, Assets, Techvask, Kunde, Prosjekt, AvtaleReport, ProsjektReport, fixjobs
-            string Job = "Prosjekt"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / "Prosjekt" / ...
+            string Job = "fixjobs"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / "Prosjekt" / ...
                                    // Under-jobb – brukes kun når Job = "fixjobs" (ReportDpOwnerCase, MigrateToSql, FixContact,
                                    // FixBuilding, FixUAT, FixContactPhone, FixAssets, DeleteWO, FixPrivKunde, Prod2Test,
                                    // GetByggContactIdAndAvtaleID, SyncContractStartDates, SyncSalesforceLocationsToBygg)
-            string subjob = "SyncSalesforceLocationsToBygg";   //SyncServiceContractStartDates   SyncWorkOrderStartDates
+            string subjob = "ClearContactPhone";   //SyncServiceContractStartDates   SyncWorkOrderStartDates
 
             string Env = "PROD"; // PROD  / TEST
             string dep = AppConfig.DefaultDepartmentId;
@@ -160,13 +160,13 @@ namespace MigrateFokusToSF
                             //sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env);
                             //LogHelper.WriteLine("Ferdig jobb");
 
-                            //// Viktig for å flushe logger
-                            //Serilog.Log.CloseAndFlush();
-                            //jobId = $"LineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            //LogHelper.WriteLine("Starter jobb");
-                            //ContractLineItems.UpdateSfLineItems(conn, connection, ocpkey, url, dep, () => MigrateAccount.GetSalesforceTokenProd());
-                            //LogHelper.WriteLine("Ferdig jobb");
+                            // Viktig for å flushe logger
+                            Serilog.Log.CloseAndFlush();
+                            jobId = $"LineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            ContractLineItems.UpdateSfLineItems(conn, connection, ocpkey, url, dep, () => MigrateAccount.GetSalesforceTokenProd());
+                            LogHelper.WriteLine("Ferdig jobb");
 
                             //// Viktig for å flushe logger
                             //Serilog.Log.CloseAndFlush();
@@ -483,6 +483,12 @@ namespace MigrateFokusToSF
                                     {
                                         IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
                                         ContactRela.FixContactPhone(token, url, ocpkey, conn, connection, deps);
+                                        break;
+                                    }
+
+                                case "ClearContactPhone":    //Jørgen funktion før att rensa 0:or från telefonnummer
+                                    {
+                                        ContactRela.RensaNollorItelefonnummer(token, url, ocpkey, conn);
                                         break;
                                     }
 

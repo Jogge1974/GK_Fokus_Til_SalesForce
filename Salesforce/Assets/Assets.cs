@@ -582,10 +582,11 @@ WHERE Name like @Name
             from tbl_sf_bygg b
             join tbl_sf_avtale a on a.AccountId = b.accountid 
             where a.CostCenterId__c = '" + dep + @"'
-              AND b.accountid IS NOT NULL 
+            AND avtaleid = '1-75NH0K'
+            AND b.accountid IS NOT NULL 
               AND b.bygg_sf_id IS NOT NULL";
 
-            //AND avtaleid = '1-4YYIDS'
+            //AND avtaleid = '1-75NH0K'
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -855,6 +856,11 @@ WHERE Name like @Name
             if (dep.Length == 5)
             {
                 sf_bygg = GetByggWithAccountAndSfId2(conn, dep);
+
+                if (sf_bygg.Count == 0)
+                {
+
+                }
             }
             else if (dep.Length > 5)
             {

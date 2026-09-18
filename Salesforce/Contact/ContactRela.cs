@@ -1,12 +1,13 @@
+using Microsoft.Data.SqlClient;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
+using System.Text.RegularExpressions;
 
 namespace MigrateFokusToSF
 {
@@ -80,6 +81,137 @@ namespace MigrateFokusToSF
             }
 
         }
+
+        public static void RensaNollorItelefonnummer(string accessToken, string apiUrl, string ocpKey, SqlConnection conn)
+        {
+            List<ContactPhoneUpdate> contacts = GetPhonenumbersWithZeros(accessToken, apiUrl, ocpKey);
+            foreach (var c in contacts)
+            {
+                string phone = CleanPhoneNumber(c.Phone);
+                string mobilePhone = CleanPhoneNumber(c.MobilePhone);
+
+                if (c.Phone != phone || c.MobilePhone != mobilePhone)
+                {
+                    Dictionary<string, string> data = new Dictionary<string, string>();
+                    data["Phone"] = phone;
+                    data["MobilePhone"] = mobilePhone;
+
+                    bool svar = PatchDataToSalesForce("Contact", c.Id, data, accessToken, apiUrl, ocpKey);
+                    if(svar)
+                        LogHelper.WriteLine($"Uppdaterat {c.Id}: Tel: {c.Phone}->{phone}, Mobil: {c.MobilePhone}->{mobilePhone}");
+                    else
+                    {
+                        LogHelper.WriteLine($"Fel. Gick inte uppdaterat {c.Id}: Tel: {c.Phone}->{phone}, Mobil: {c.MobilePhone}->{mobilePhone}");
+                    }
+                }
+            }
+
+        }
+
+        public static List<ContactPhoneUpdate> GetPhonenumbersWithZeros(string accessToken, string apiUrl, string ocpKey)
+        {
+            string soql = $"SELECT Id,Phone,MobilePhone FROM Contact WHERE Phone like '% 00%0' or MobilePhone like '% 00%0' LIMIT 200";
+            string queryUrl = $"{apiUrl}/salesforce/v1/query/?q={soql}";
+
+            List<ContactPhoneUpdate> contacts = new List<ContactPhoneUpdate>();
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Clear();
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+                client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+
+                var resp = client.GetAsync(queryUrl).GetAwaiter().GetResult();
+                string json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                var doc = JObject.Parse(json);
+                JArray recs = doc["records"] as JArray;
+
+                if (recs != null && recs.Count > 0)
+                {
+                    foreach (var rec in recs)
+                    {
+                        contacts.Add(new ContactPhoneUpdate
+                        {
+                            Id = rec["Id"]?.ToString(),
+                            Phone = rec["Phone"]?.ToString(),
+                            MobilePhone = rec["MobilePhone"]?.ToString()
+                        });
+                    }
+                }
+            }
+            return contacts;
+        }
+
+        public static string? CleanPhoneNumber(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+
+            // Ta bort mellanslag och bindestreck
+            var cleaned = Regex.Replace(value, @"[\s-]", "");
+
+            // Norskt nummer med landskod: +47 + 8 siffror
+            var international = Regex.Match(cleaned, @"^\+47\d{8}");
+
+            if (international.Success)
+                return international.Value;
+
+            // Norskt nummer utan landskod: 8 siffror
+            var local = Regex.Match(cleaned, @"^\d{8}");
+
+            if (local.Success)
+                return local.Value;
+
+            return null;
+        }
+
+        private static bool PatchDataToSalesForce(string table, string id, Dictionary<string, string> body, string token, string apiUrl, string ocpKey)
+        {
+
+            if (body is null || body.Count == 0)
+            {
+                return false;
+            }
+
+            var requests = new List<object>();
+
+
+            requests.Add(new
+            {
+                @method = "PATCH",
+                url = $"/services/data/v62.0/sobjects/{table}/{id}",
+                referenceId = $"{table.ToLower()}_{id}",
+                body
+            });
+
+            var payload = new
+            {
+                allOrNone = true,
+                compositeRequest = requests
+            };
+
+            using (var client = new HttpClient())
+            {
+
+                client.DefaultRequestHeaders.Add("Authorization", token);
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+
+                string json = JsonConvert.SerializeObject(payload);
+
+                var resp = client.PostAsync($"{apiUrl}/salesforce/v1/composite", new StringContent(json, Encoding.UTF8, "application/json")).Result;
+
+                string respJson = resp.Content.ReadAsStringAsync().Result;
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    LogHelper.WriteLine($"PATCH feilet: {resp.StatusCode} {respJson}");
+                    return false;
+                }
+                return true;
+            }
+        }
+
 
         public static bool EnsureContactPhonesAsync(string accessToken, string apiUrl, string ocpKey, ContactPhoneUpdate @record, string apiVersion = "v62.0")
         {

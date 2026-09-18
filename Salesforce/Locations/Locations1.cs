@@ -13,6 +13,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using static MigrateFokusToSF.FixTest;
+using static MigrateFokusToSF.Locations1;
 using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace MigrateFokusToSF
@@ -1223,32 +1224,52 @@ namespace MigrateFokusToSF
             public string referenceId { get; set; }
         }
 
-        private static bool ShouldCreateBygg(SqlConnection conn, string rowId)
+        private static bool ShouldCreateBygg(SqlConnection conn, string rowId, string accountId = null)
         {
-
-            string sql = $"SELECT TOP (1) bygg_sf_id FROM tbl_sf_Bygg WHERE bygg_row_id = '{(string.IsNullOrEmpty(rowId) ? global::System.DBNull.Value : rowId)}'";
+            const string sql = @"SELECT TOP (1) bygg_sf_id, accountid
+                                 FROM tbl_sf_Bygg
+                                 WHERE bygg_row_id = @bygg_row_id";
 
             using (var cmd = new SqlCommand(sql, conn))
             {
-                var result = cmd.ExecuteScalar();
+                cmd.Parameters.AddWithValue("@bygg_row_id", string.IsNullOrEmpty(rowId) ? global::System.DBNull.Value : rowId);
+
+                using var reader = cmd.ExecuteReader();
 
                 // Hvis bygget ikke finnes → skal opprettes
-                if (result is null || ReferenceEquals(result, DBNull.Value))
+                if (!reader.Read())
                 {
                     return true;
                 }
 
-                string sfId = result.ToString();
-
+                string sfId = reader.IsDBNull(0) ? null : reader.GetString(0);
                 // Hvis tom eller ikke starter med 131 → skal opprettes
                 if (string.IsNullOrEmpty(sfId) || !sfId.StartsWith("131"))
                 {
                     return true;
                 }
 
+                //Om accountId er oppgitt, sjekk om den eksisterende accountId er forskjellig fra den nye. Hvis de er forskjellige, oppdater accountId i databasen.
+                string existingAccountId = reader.IsDBNull(1) ? null : reader.GetString(1);
+
+                //DUMMY account: '001Sh00000g69YPIAY'
+                if (!string.IsNullOrEmpty(accountId) && !string.Equals(existingAccountId, accountId, StringComparison.Ordinal) && existingAccountId == "001Sh00000g69YPIAY")
+                {
+                    reader.Close();
+
+                    using var updateCommand = new SqlCommand(@"UPDATE tbl_sf_Bygg
+                                                               SET accountid = @accountid
+                                                               WHERE bygg_row_id = @bygg_row_id", conn);
+                    updateCommand.Parameters.AddWithValue("@accountid", accountId);
+                    updateCommand.Parameters.AddWithValue("@bygg_row_id", string.IsNullOrEmpty(rowId) ? global::System.DBNull.Value : rowId);
+                    updateCommand.ExecuteNonQuery();
+                }
+                else
+                {
+                    reader.Close();
+                }
                 // Starter med 131 → skal IKKE opprettes
                 return false;
-
             }
         }
 
@@ -1339,30 +1360,33 @@ namespace MigrateFokusToSF
             // LogHelper.WriteLine($"Antall bygg: {byggliste.Count}")
 
             // Loghel.WriteLine("Henter accounts fra SQLite...")
-            var accounts = localAccount.GetAccountsByIdPrefix(sqliteConn, "001");
+            //var accounts = localAccount.GetAccountsByIdPrefix(sqliteConn, "001");
+            var account = localAccount.GetAccountsByCustomerNumber(sqliteConn, rad.RESKONTRO);
 
             // LogHelper.WriteLine($"Antall accounts: {accounts.Count}")
 
             // Lag rask lookup
-            var accountLookup = accounts.Where(a => !string.IsNullOrEmpty(a.CustomerID__c)).ToDictionary(a => a.CustomerID__c);
+            //var accountLookup = accounts.Where(a => a.CustomerID__c == rad.RESKONTRO && !string.IsNullOrEmpty(a.CustomerID__c)).ToDictionary(a => a.CustomerID__c);
 
             // LogHelper.WriteLine("Starter sync...")
 
             foreach (var bygg in byggliste)
             {
                 var ByggRes = new SfContactModule.SfResult();
+                //localAccount.SfAccountLocal account = null;
+
                 if (rad is null)
                 {
                     if (new DateTime(2020, 12, 31) is var arg1 && bygg.CreateSystem is { } arg2 && arg2 > arg1)
                     {
-                        if (ShouldCreateBygg(sqliteConn, bygg.ByggRowId))
+                        if (ShouldCreateBygg(sqliteConn, bygg.ByggRowId, account != null ? account.Id : (string)null))
                         {
-                            localAccount.SfAccountLocal account = null;
 
-                            if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                            //if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                            if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && account != null)
                             {
 
-                                account = accountLookup[bygg.FP_Reskontro];
+                                //account = accountLookup[bygg.FP_Reskontro];
 
                             }
 
@@ -1387,14 +1411,15 @@ namespace MigrateFokusToSF
                 {
                     var Billing = localSFContact.GetContactByRowId(sqliteConn, rad.billing_id);
                     var Contact = localSFContact.GetContactByRowId(sqliteConn, rad.contact_id);
-                    if (ShouldCreateBygg(sqliteConn, bygg.ByggRowId))
+                    if (ShouldCreateBygg(sqliteConn, bygg.ByggRowId, account != null ? account.Id : (string)null))
                     {
-                        localAccount.SfAccountLocal account = null;
+                        //localAccount.SfAccountLocal account = null;
 
-                        if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                        //if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                        if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && account != null)
                         {
 
-                            account = accountLookup[bygg.FP_Reskontro];
+                            //account = accountLookup[bygg.FP_Reskontro];
 
                         }
 

@@ -10,6 +10,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -229,95 +230,143 @@ namespace MigrateFokusToSF
             if (ids.Count == 0)
                 return results;
 
-            string inClause = string.Join(",", ids);
+            string inClause = $"AI.PAR_AGREE_ITEM_ID in ({string.Join(",", ids)})";
             string oracleDate = DateTime.Today.ToString("MM/dd/yyyy 00:00:00");
 
             string query = $@"SELECT
-    T27.PAR_AGREE_ITEM_ID,
-    T27.ADJ_UNIT_PRI as costprassignment,
-    T27.EST_REV_AMT as totalcost,
-    T27.EST_COST_AMT as totalcost2,
-    T27.ROW_ID as LN_ROW_ID,
-    T2.ROW_ID as ASSET_ID,
-    T23.PO_NUM,
-    T13.ROW_ID,
-    T13.PART_NUM,
-    T13.NAME as T13Name,
-    T13.TYPE as T13Type,
-    T27.AGREE_ITM_CURCY_CD,
-    T27.AGREE_ITM_EXCH_DT,
-    T27.DESC_TEXT,
-    T27.QTY_REQ,
-    T27.DOC_AGREE_ID,
-    T27.LN_NUM,
-    T3.PROD_TYPE_CD,
-    T3.PRODUCT_LEVEL,
-    T27.BILLABLE_FLG
-FROM SIEBEL.S_PROD_INT T1,
-     SIEBEL.S_ASSET T2,
-     SIEBEL.S_PROD_INT T3,
-     SIEBEL.S_AGREEITM_TRMS T4,
-     SIEBEL.S_VOD T5,
-     SIEBEL.S_SRC_EVT_REG T6,
-     SIEBEL.S_VOD_VER T7,
-     SIEBEL.S_PAYMENT_PLAN T8,
-     SIEBEL.S_RCRNG_SCHED T9,
-     SIEBEL.S_AGREE_ITEM T10,
-     SIEBEL.S_ASSET T11,
-     SIEBEL.S_VDISCNT_ITEM T12,
-     SIEBEL.S_PROD_INT T13,
-     SIEBEL.S_ORG_EXT T14,
-     SIEBEL.S_ADDR_PER T15,
-     SIEBEL.S_AGREE_ITEM T16,
-     SIEBEL.S_USGBLPLN T17,
-     SIEBEL.S_AGREE_ITEM T18,
-     SIEBEL.S_PRI_LST T19,
-     SIEBEL.S_AGREE_ITM_PRI T20,
-     SIEBEL.S_PROD_INT T21,
-     SIEBEL.S_AGREE_ITM_REL T22,
-     SIEBEL.S_DOC_AGREE T23,
-     SIEBEL.S_RCRNG_SCHED T24,
-     SIEBEL.S_ORG_EXT T25,
-     SIEBEL.S_ISS_OBJ_DEF T26,
-     SIEBEL.S_AGREE_ITEM T27
-WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
-  AND T27.PROD_INT_ID = T13.ROW_ID(+)
-  AND T27.VOL_DISCNT_ITEM_ID = T12.ROW_ID(+)
-  AND T2.PROD_ID = T1.ROW_ID(+)
-  AND T27.CVRD_ITEM_PROD_ID = T21.ROW_ID(+)
-  AND T27.ASSET_ID = T2.ROW_ID(+)
-  AND T27.BL_OU_ID = T25.PAR_ROW_ID(+)
-  AND T4.NRC_PAY_PLAN_ID = T8.ROW_ID(+)
-  AND T4.USAGE_BL_PLAN_ID = T17.ROW_ID(+)
-  AND T27.ROOT_AGREE_ITEM_ID = T16.ROW_ID(+)
-  AND T27.DOC_AGREE_ID = T23.ROW_ID(+)
-  AND T27.CRSE_REG_ID = T6.ROW_ID(+)
-  AND T22.ASSET_ID = T11.ROW_ID(+)
-  AND T16.PROD_INT_ID = T3.ROW_ID(+)
-  AND T4.RC_SCHED_ID = T9.ROW_ID(+)
-  AND T4.NRC_SCHED_ID = T24.ROW_ID(+)
-  AND T23.ORG_INT_ID = T14.PAR_ROW_ID(+)
-  AND T2.PER_ADDR_ID = T15.ROW_ID(+)
-  AND T13.CFG_MODEL_ID = T5.OBJECT_NUM(+)
-  AND T5.ROW_ID = T7.VOD_ID(+)
-  AND T5.ROW_ID = T26.VOD_ID(+)
-  AND T27.PRI_LST_ID = T19.ROW_ID(+)
-  AND T27.CVRD_ITEM_ID = T10.ROW_ID(+)
-  AND T27.CVRD_ASSET_ID = T22.ROW_ID(+)
-  AND T27.ROW_ID = T20.PAR_ROW_ID(+)
-  AND T27.ROW_ID = T4.PAR_ROW_ID(+)
-  AND (
-        T27.PROD_INT_ID IS NULL
-        OR (
-            T7.RELEASED_FLG = 'Y'
-            AND T7.START_DT <= TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
-            AND (T7.END_DT IS NULL OR T7.END_DT > TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS'))
-            AND T26.FIRST_VERS <= T7.VER_NUM
-            AND T26.LAST_VERS >= T7.VER_NUM
-        )
+    AI.PAR_AGREE_ITEM_ID,
+    AI.ADJ_UNIT_PRI          AS costprassignment,
+    AI.EST_REV_AMT           AS totalcost,
+    AI.EST_COST_AMT          AS totalcost2,
+    AI.ROW_ID                AS LN_ROW_ID,
+    AI.ASSET_ID              AS ASSET_ID,
+    AGR.PO_NUM,
+    PROD.ROW_ID,
+    PROD.PART_NUM,
+    PROD.NAME                AS T13Name,
+    PROD.TYPE                AS T13Type,
+    AI.AGREE_ITM_CURCY_CD,
+    AI.AGREE_ITM_EXCH_DT,
+    AI.DESC_TEXT,
+    AI.QTY_REQ,
+    AI.DOC_AGREE_ID,
+    AI.LN_NUM,
+    ROOT_PROD.PROD_TYPE_CD,
+    ROOT_PROD.PRODUCT_LEVEL,
+    AI.BILLABLE_FLG
+
+FROM SIEBEL.S_AGREE_ITEM AI
+LEFT JOIN SIEBEL.S_PROD_INT PROD ON PROD.ROW_ID = AI.PROD_INT_ID
+LEFT JOIN SIEBEL.S_DOC_AGREE AGR ON AGR.ROW_ID = AI.DOC_AGREE_ID
+LEFT JOIN SIEBEL.S_AGREE_ITEM ROOT_AI ON ROOT_AI.ROW_ID = AI.ROOT_AGREE_ITEM_ID
+LEFT JOIN SIEBEL.S_PROD_INT ROOT_PROD ON ROOT_PROD.ROW_ID = ROOT_AI.PROD_INT_ID
+WHERE {inClause}
+  AND
+  (
+      AI.PROD_INT_ID IS NULL
+
+      OR EXISTS
+      (
+          SELECT 1 FROM SIEBEL.S_VOD VOD
+          JOIN SIEBEL.S_VOD_VER VOD_VER ON VOD_VER.VOD_ID = VOD.ROW_ID
+          JOIN SIEBEL.S_ISS_OBJ_DEF OBJ_DEF ON OBJ_DEF.VOD_ID = VOD.ROW_ID
+          WHERE VOD.OBJECT_NUM = PROD.CFG_MODEL_ID
+            AND VOD_VER.RELEASED_FLG = 'Y'
+            AND VOD_VER.START_DT <= TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
+            AND (
+                VOD_VER.END_DT IS NULL OR VOD_VER.END_DT > TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
+            )
+            AND OBJ_DEF.FIRST_VERS <= VOD_VER.VER_NUM
+            AND OBJ_DEF.LAST_VERS  >= VOD_VER.VER_NUM
       )
-  AND T27.PAR_AGREE_ITEM_ID IN ({inClause})
-ORDER BY T27.LN_NUM";
+  )
+ORDER BY AI.LN_NUM";
+//            string query = $@"SELECT
+//    T27.PAR_AGREE_ITEM_ID,
+//    T27.ADJ_UNIT_PRI as costprassignment,
+//    T27.EST_REV_AMT as totalcost,
+//    T27.EST_COST_AMT as totalcost2,
+//    T27.ROW_ID as LN_ROW_ID,
+//    T2.ROW_ID as ASSET_ID,
+//    T23.PO_NUM,
+//    T13.ROW_ID,
+//    T13.PART_NUM,
+//    T13.NAME as T13Name,
+//    T13.TYPE as T13Type,
+//    T27.AGREE_ITM_CURCY_CD,
+//    T27.AGREE_ITM_EXCH_DT,
+//    T27.DESC_TEXT,
+//    T27.QTY_REQ,
+//    T27.DOC_AGREE_ID,
+//    T27.LN_NUM,
+//    T3.PROD_TYPE_CD,
+//    T3.PRODUCT_LEVEL,
+//    T27.BILLABLE_FLG
+//FROM SIEBEL.S_PROD_INT T1,
+//     SIEBEL.S_ASSET T2,
+//     SIEBEL.S_PROD_INT T3,
+//     SIEBEL.S_AGREEITM_TRMS T4,
+//     SIEBEL.S_VOD T5,
+//     SIEBEL.S_SRC_EVT_REG T6,
+//     SIEBEL.S_VOD_VER T7,
+//     SIEBEL.S_PAYMENT_PLAN T8,
+//     SIEBEL.S_RCRNG_SCHED T9,
+//     SIEBEL.S_AGREE_ITEM T10,
+//     SIEBEL.S_ASSET T11,
+//     SIEBEL.S_VDISCNT_ITEM T12,
+//     SIEBEL.S_PROD_INT T13,
+//     SIEBEL.S_ORG_EXT T14,
+//     SIEBEL.S_ADDR_PER T15,
+//     SIEBEL.S_AGREE_ITEM T16,
+//     SIEBEL.S_USGBLPLN T17,
+//     SIEBEL.S_AGREE_ITEM T18,
+//     SIEBEL.S_PRI_LST T19,
+//     SIEBEL.S_AGREE_ITM_PRI T20,
+//     SIEBEL.S_PROD_INT T21,
+//     SIEBEL.S_AGREE_ITM_REL T22,
+//     SIEBEL.S_DOC_AGREE T23,
+//     SIEBEL.S_RCRNG_SCHED T24,
+//     SIEBEL.S_ORG_EXT T25,
+//     SIEBEL.S_ISS_OBJ_DEF T26,
+//     SIEBEL.S_AGREE_ITEM T27
+//WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
+//  AND T27.PROD_INT_ID = T13.ROW_ID(+)
+//  AND T27.VOL_DISCNT_ITEM_ID = T12.ROW_ID(+)
+//  AND T2.PROD_ID = T1.ROW_ID(+)
+//  AND T27.CVRD_ITEM_PROD_ID = T21.ROW_ID(+)
+//  AND T27.ASSET_ID = T2.ROW_ID(+)
+//  AND T27.BL_OU_ID = T25.PAR_ROW_ID(+)
+//  AND T4.NRC_PAY_PLAN_ID = T8.ROW_ID(+)
+//  AND T4.USAGE_BL_PLAN_ID = T17.ROW_ID(+)
+//  AND T27.ROOT_AGREE_ITEM_ID = T16.ROW_ID(+)
+//  AND T27.DOC_AGREE_ID = T23.ROW_ID(+)
+//  AND T27.CRSE_REG_ID = T6.ROW_ID(+)
+//  AND T22.ASSET_ID = T11.ROW_ID(+)
+//  AND T16.PROD_INT_ID = T3.ROW_ID(+)
+//  AND T4.RC_SCHED_ID = T9.ROW_ID(+)
+//  AND T4.NRC_SCHED_ID = T24.ROW_ID(+)
+//  AND T23.ORG_INT_ID = T14.PAR_ROW_ID(+)
+//  AND T2.PER_ADDR_ID = T15.ROW_ID(+)
+//  AND T13.CFG_MODEL_ID = T5.OBJECT_NUM(+)
+//  AND T5.ROW_ID = T7.VOD_ID(+)
+//  AND T5.ROW_ID = T26.VOD_ID(+)
+//  AND T27.PRI_LST_ID = T19.ROW_ID(+)
+//  AND T27.CVRD_ITEM_ID = T10.ROW_ID(+)
+//  AND T27.CVRD_ASSET_ID = T22.ROW_ID(+)
+//  AND T27.ROW_ID = T20.PAR_ROW_ID(+)
+//  AND T27.ROW_ID = T4.PAR_ROW_ID(+)
+//  AND (
+//        T27.PROD_INT_ID IS NULL
+//        OR (
+//            T7.RELEASED_FLG = 'Y'
+//            AND T7.START_DT <= TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
+//            AND (T7.END_DT IS NULL OR T7.END_DT > TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS'))
+//            AND T26.FIRST_VERS <= T7.VER_NUM
+//            AND T26.LAST_VERS >= T7.VER_NUM
+//        )
+//      )
+//  AND T27.PAR_AGREE_ITEM_ID IN ({inClause})
+//ORDER BY T27.LN_NUM";
 
             using (var command = connection.CreateCommand())
             {
@@ -355,6 +404,187 @@ ORDER BY T27.LN_NUM";
             return results;
         }
 
+        public static List<SiebelAgreementItemCostRow> GetSiebelAgreementItemsCostOneRow(OracleConnection connection, string agreeItemIds)
+        {
+
+            var results = new List<SiebelAgreementItemCostRow>();
+
+            if (string.IsNullOrEmpty(agreeItemIds))
+                return results;
+
+            string inClause = $"AI.ROW_ID = '{agreeItemIds}'";
+            string oracleDate = DateTime.Today.ToString("MM/dd/yyyy 00:00:00");
+
+            string query = $@"SELECT
+    AI.PAR_AGREE_ITEM_ID,
+    AI.ADJ_UNIT_PRI          AS costprassignment,
+    AI.EST_REV_AMT           AS totalcost,
+    AI.EST_COST_AMT          AS totalcost2,
+    AI.ROW_ID                AS LN_ROW_ID,
+    AI.ASSET_ID              AS ASSET_ID,
+    AGR.PO_NUM,
+    PROD.ROW_ID,
+    PROD.PART_NUM,
+    PROD.NAME                AS T13Name,
+    PROD.TYPE                AS T13Type,
+    AI.AGREE_ITM_CURCY_CD,
+    AI.AGREE_ITM_EXCH_DT,
+    AI.DESC_TEXT,
+    AI.QTY_REQ,
+    AI.DOC_AGREE_ID,
+    AI.LN_NUM,
+    ROOT_PROD.PROD_TYPE_CD,
+    ROOT_PROD.PRODUCT_LEVEL,
+    AI.BILLABLE_FLG
+
+FROM SIEBEL.S_AGREE_ITEM AI
+LEFT JOIN SIEBEL.S_PROD_INT PROD ON PROD.ROW_ID = AI.PROD_INT_ID
+LEFT JOIN SIEBEL.S_DOC_AGREE AGR ON AGR.ROW_ID = AI.DOC_AGREE_ID
+LEFT JOIN SIEBEL.S_AGREE_ITEM ROOT_AI ON ROOT_AI.ROW_ID = AI.ROOT_AGREE_ITEM_ID
+LEFT JOIN SIEBEL.S_PROD_INT ROOT_PROD ON ROOT_PROD.ROW_ID = ROOT_AI.PROD_INT_ID
+WHERE {inClause}
+  AND
+  (
+      AI.PROD_INT_ID IS NULL
+
+      OR EXISTS
+      (
+          SELECT 1 FROM SIEBEL.S_VOD VOD
+          JOIN SIEBEL.S_VOD_VER VOD_VER ON VOD_VER.VOD_ID = VOD.ROW_ID
+          JOIN SIEBEL.S_ISS_OBJ_DEF OBJ_DEF ON OBJ_DEF.VOD_ID = VOD.ROW_ID
+          WHERE VOD.OBJECT_NUM = PROD.CFG_MODEL_ID
+            AND VOD_VER.RELEASED_FLG = 'Y'
+            AND VOD_VER.START_DT <= TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
+            AND (
+                VOD_VER.END_DT IS NULL OR VOD_VER.END_DT > TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
+            )
+            AND OBJ_DEF.FIRST_VERS <= VOD_VER.VER_NUM
+            AND OBJ_DEF.LAST_VERS  >= VOD_VER.VER_NUM
+      )
+  )
+ORDER BY AI.LN_NUM";
+            //            string query = $@"SELECT
+            //    T27.PAR_AGREE_ITEM_ID,
+            //    T27.ADJ_UNIT_PRI as costprassignment,
+            //    T27.EST_REV_AMT as totalcost,
+            //    T27.EST_COST_AMT as totalcost2,
+            //    T27.ROW_ID as LN_ROW_ID,
+            //    T2.ROW_ID as ASSET_ID,
+            //    T23.PO_NUM,
+            //    T13.ROW_ID,
+            //    T13.PART_NUM,
+            //    T13.NAME as T13Name,
+            //    T13.TYPE as T13Type,
+            //    T27.AGREE_ITM_CURCY_CD,
+            //    T27.AGREE_ITM_EXCH_DT,
+            //    T27.DESC_TEXT,
+            //    T27.QTY_REQ,
+            //    T27.DOC_AGREE_ID,
+            //    T27.LN_NUM,
+            //    T3.PROD_TYPE_CD,
+            //    T3.PRODUCT_LEVEL,
+            //    T27.BILLABLE_FLG
+            //FROM SIEBEL.S_PROD_INT T1,
+            //     SIEBEL.S_ASSET T2,
+            //     SIEBEL.S_PROD_INT T3,
+            //     SIEBEL.S_AGREEITM_TRMS T4,
+            //     SIEBEL.S_VOD T5,
+            //     SIEBEL.S_SRC_EVT_REG T6,
+            //     SIEBEL.S_VOD_VER T7,
+            //     SIEBEL.S_PAYMENT_PLAN T8,
+            //     SIEBEL.S_RCRNG_SCHED T9,
+            //     SIEBEL.S_AGREE_ITEM T10,
+            //     SIEBEL.S_ASSET T11,
+            //     SIEBEL.S_VDISCNT_ITEM T12,
+            //     SIEBEL.S_PROD_INT T13,
+            //     SIEBEL.S_ORG_EXT T14,
+            //     SIEBEL.S_ADDR_PER T15,
+            //     SIEBEL.S_AGREE_ITEM T16,
+            //     SIEBEL.S_USGBLPLN T17,
+            //     SIEBEL.S_AGREE_ITEM T18,
+            //     SIEBEL.S_PRI_LST T19,
+            //     SIEBEL.S_AGREE_ITM_PRI T20,
+            //     SIEBEL.S_PROD_INT T21,
+            //     SIEBEL.S_AGREE_ITM_REL T22,
+            //     SIEBEL.S_DOC_AGREE T23,
+            //     SIEBEL.S_RCRNG_SCHED T24,
+            //     SIEBEL.S_ORG_EXT T25,
+            //     SIEBEL.S_ISS_OBJ_DEF T26,
+            //     SIEBEL.S_AGREE_ITEM T27
+            //WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
+            //  AND T27.PROD_INT_ID = T13.ROW_ID(+)
+            //  AND T27.VOL_DISCNT_ITEM_ID = T12.ROW_ID(+)
+            //  AND T2.PROD_ID = T1.ROW_ID(+)
+            //  AND T27.CVRD_ITEM_PROD_ID = T21.ROW_ID(+)
+            //  AND T27.ASSET_ID = T2.ROW_ID(+)
+            //  AND T27.BL_OU_ID = T25.PAR_ROW_ID(+)
+            //  AND T4.NRC_PAY_PLAN_ID = T8.ROW_ID(+)
+            //  AND T4.USAGE_BL_PLAN_ID = T17.ROW_ID(+)
+            //  AND T27.ROOT_AGREE_ITEM_ID = T16.ROW_ID(+)
+            //  AND T27.DOC_AGREE_ID = T23.ROW_ID(+)
+            //  AND T27.CRSE_REG_ID = T6.ROW_ID(+)
+            //  AND T22.ASSET_ID = T11.ROW_ID(+)
+            //  AND T16.PROD_INT_ID = T3.ROW_ID(+)
+            //  AND T4.RC_SCHED_ID = T9.ROW_ID(+)
+            //  AND T4.NRC_SCHED_ID = T24.ROW_ID(+)
+            //  AND T23.ORG_INT_ID = T14.PAR_ROW_ID(+)
+            //  AND T2.PER_ADDR_ID = T15.ROW_ID(+)
+            //  AND T13.CFG_MODEL_ID = T5.OBJECT_NUM(+)
+            //  AND T5.ROW_ID = T7.VOD_ID(+)
+            //  AND T5.ROW_ID = T26.VOD_ID(+)
+            //  AND T27.PRI_LST_ID = T19.ROW_ID(+)
+            //  AND T27.CVRD_ITEM_ID = T10.ROW_ID(+)
+            //  AND T27.CVRD_ASSET_ID = T22.ROW_ID(+)
+            //  AND T27.ROW_ID = T20.PAR_ROW_ID(+)
+            //  AND T27.ROW_ID = T4.PAR_ROW_ID(+)
+            //  AND (
+            //        T27.PROD_INT_ID IS NULL
+            //        OR (
+            //            T7.RELEASED_FLG = 'Y'
+            //            AND T7.START_DT <= TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS')
+            //            AND (T7.END_DT IS NULL OR T7.END_DT > TO_DATE('{oracleDate}', 'MM/DD/YYYY HH24:MI:SS'))
+            //            AND T26.FIRST_VERS <= T7.VER_NUM
+            //            AND T26.LAST_VERS >= T7.VER_NUM
+            //        )
+            //      )
+            //  AND T27.PAR_AGREE_ITEM_ID IN ({inClause})
+            //ORDER BY T27.LN_NUM";
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = query;
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                        results.Add(new SiebelAgreementItemCostRow()
+                        {
+                            PAR_AGREE_ITEM_ID = GetString(reader, "PAR_AGREE_ITEM_ID"),
+                            costprassignment = GetDecimalNullable(reader, "costprassignment"),
+                            totalcost = GetDecimalNullable(reader, "totalcost"),
+                            totalcost2 = GetDecimalNullable(reader, "totalcost2"),
+                            LN_ROW_ID = GetString(reader, "LN_ROW_ID"),
+                            ASSET_ID = GetString(reader, "ASSET_ID"),
+                            PO_NUM = GetString(reader, "PO_NUM"),
+                            ROW_ID = GetString(reader, "ROW_ID"),
+                            PART_NUM = GetString(reader, "PART_NUM"),
+                            T13Name = GetString(reader, "T13Name"),
+                            T13Type = GetString(reader, "T13Type"),
+                            AGREE_ITM_CURCY_CD = GetString(reader, "AGREE_ITM_CURCY_CD"),
+                            AGREE_ITM_EXCH_DT = GetString(reader, "AGREE_ITM_EXCH_DT"),
+                            DESC_TEXT = GetString(reader, "DESC_TEXT"),
+                            QTY_REQ = GetIntNullable(reader, "QTY_REQ"),
+                            DOC_AGREE_ID = GetString(reader, "DOC_AGREE_ID"),
+                            LN_NUM = GetIntNullable(reader, "LN_NUM"),
+                            PROD_TYPE_CD = GetString(reader, "PROD_TYPE_CD"),
+                            PRODUCT_LEVEL = GetString(reader, "PRODUCT_LEVEL"),
+                            BILLABLE_FLG = GetString(reader, "BILLABLE_FLG")
+                        });
+                }
+            }
+
+            return results;
+        }
         public static List<SiebelAgreementItemRow> GetSiebelAgreementItems(string ponum, IDbConnection oracleConnection)
         {
 
@@ -518,8 +748,9 @@ WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
 
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "'";
-                //cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "' and avtaleid='1-8SGV8S'";
+                //cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "'";
+                cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "' and avtaleid='1-75NH0K'";
+                //cmd.CommandText = "SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '" + p_dep + "' and avtaleid in ('1-AWJE10','1-DHTWJG','1-I8TVE2','1-4BQP-259','1-G7O9DX')";
 
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -638,7 +869,7 @@ WHEN NOT MATCHED THEN INSERT (
 
         public static string GetSfProduct(string fkName, string fkCategory)
         {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "lett vedlikehold|automatikk", "BA vedlikehold" }, { "tilsyn|automatikk", "BA tilsyn" }, { "rittal kjøl vedlikehold|kjøling", "Kjøl vedlikehold" }, { "vedlikehold|automatikk", "BA vedlikehold" }, { "bytte filter|kjøling", "Vent bytte filter" }, { "f-gass kontroll|kjøling", "F-gass" }, { "undervisningsbygg oslo kjøl vedlikehold|kjøling", "Kjøl vedlikehold" }, { "lett vedlikehold|kjøling", "Kjøl vedlikehold" }, { "rengjøring vent|kjøling", "Vent rengjøring" }, { "*vedlikeholdsservice kjøl, høy sats|kjøling", "Kjøl vedlikehold" }, { "oslobygg kjøl vedlikehold|", "Kjøl vedlikehold" }, { "kjøl vedlikehold, høy sats|kjøling", "Kjøl vedlikehold" }, { "kjøl vedlikehold, lav sats|kjøling", "Kjøl vedlikehold" }, { "rengjøring vent|", "Vent rengjøring" }, { "tilsyn|kjøling", "Kjøl tilsyn" }, { "*tilsynsservice kjøl, høy sats|kjøling", "Kjøl tilsyn" }, { "forebyggende vedlikehold|kjøling", "Kjøl vedlikehold" }, { "vedlikehold|kjøling", "Kjøl vedlikehold" }, { "bytte filter|vann", "Vent bytte filter" }, { "rengjøring vent|vann", "Vent rengjøring" }, { "tilsyn|vann", "Vann fordelingssystem tilsyn" }, { "vedlikehold|vann", "Vann fordelingssystem vedlikehold" }, { "*vedlikeholdsservice kjøl, høy sats|vann", "Kjøl vedlikehold" }, { "*vedlikeholdsservice kjøl, høy sats|ventilasjon", "Kjøl vedlikehold" }, { "vedlikehold|varme", "Vent vedlikehold" }, { "*lett vedlikehold vent, høy sats|ventilasjon", "Vent vedlikehold" }, { "kjøl lett vedlikehold, høy sats|kjøling", "Kjøl vedlikehold" }, { "bytte filter|ventilasjon", "Vent bytte filter" }, { "kjøl tilsyn, høy sats|kjøling", "Kjøl tilsyn" }, { "f_gass kontroll|", "F-gass" }, { "f_gass kontroll|kjøling", "F-gass" }, { "f-gass kontroll|ventilasjon", "F-gass" }, { "lett vedlikehold|ventilasjon", "Vent vedlikehold" }, { "rengjøring|ventilasjon", "Vent rengjøring" }, { "rengjøring vent|ventilasjon", "Vent rengjøring" }, { "tilsyn|ventilasjon", "Vent tilsyn" }, { "vedlikehold|ventilasjon", "Vent vedlikehold" }, { "*vedlikeholdsservice vent, høy sats|ventilasjon", "Vent vedlikehold" }, { "360 luftbehandling generelt|", "Vent vedlikehold" }, { "360 luftbehandling generelt|Ventilasjon", "Vent vedlikehold" }, { "365 luftbehandling|", "Vent vedlikehold" }, { "350 kulde og varmepumpe generelt|", "Kjøl vedlikehold" }, { "560 automatikk generelt|", "BA vedlikehold" }, { "832 prosjektledelse|", "Prosjektleder" }, { "832 serviceledelse|", "Serviceleder" }, { "840 reise/overnatting/servicebil|", "Reise/overnatting" }, { "diett|", "Reise/overnatting" }, { "reise/overnatting|", "Reise/overnatting" }, { "reise / overnatting|", "Reise/overnatting" }, { "reise/overnatting lav sats|", "Reise/overnatting" }, { "reise/overnatting høy sats|", "Reise/overnatting" }, { "reise / overnatting|ventilasjon", "Reise/overnatting" }, { "apotek1 reise og overnatting|", "Reise/overnatting" }, { "serviceledelse|", "Serviceleder" }, { "320 varme generelt|vann", "320 Varme generelt" }, { "energivurdering|ventilasjon", "Energivurdering" }, { "f-gass kontroll|", "F-gass" }, { "fuktighetsmåling|kjøling", "Kjøl fuktighetsmåling" }, { "fuktighetsmåling|ventilasjon", "Kjøl fuktighetsmåling" }, { "underleverandør/utstyr.|", "Underleverandør/utstyr" }, { "underleverandør/utstyr.|vann", "Underleverandør/utstyr" }, { "bytte filter|", "Vent bytte filter" }, { "bytte forbruksmateriell|ventilasjon", "Vent bytte filter" }, { "filter inkl. i avtalen|", "Vent Filter inkl. i avtalen" }, { "filter inkl. i avtalen|ventilasjon", "Vent Filter inkl. i avtalen" }, { "kjøl vedlikehold, høy sats|", "Kjøl vedlikehold" }, { "kjøl lett vedlikehold, høy sats|", "Kjøl vedlikehold" }, { "kjøl vedlikehold, høy sats|vann", "Kjøl vedlikehold" }, { "reise/ overnatting lav sats|kjøling", "Reise/overnatting" }, { "[serviceledelse, lav sats|kjøling", "Serviceleder" }, { "vann fordelingssystem vedlikehold, høy sats|", "Vann fordelingssystem vedlikehold" }, { "kjøl tilsyn, høy sats|vann", "Kjøl tilsyn" }, { "Forebyggende vedlikehold Rittal|Kjøling", "Kjøl vedlikehold" }, { "Tilsynsservice|Kjøling", "Kjøl tilsyn" }, { "reise/overnatting lav sats|kjøling", "Reise/overnatting" }, { "serviceledelse, lav sats|kjøling", "Serviceleder" }, { "379 Kjøling, diverse|", "379 Kjøling, diverse" }, { "400 Elkraft generelt|", "400 Elkraft generelt" }, { "*lekkasjetest kjøleservice høy sats|kjøling", "F-gass" }, { "370 Kjøling generelt|", "370 Kjøling generelt" }, { "*Tilsynsservice kjøl, høy sats|Ventilasjon", "Kjøl tilsyn" }, { "Vent Driftstøtte, lav sats|Ventilasjon", "Vent driftstøtte" }, { "Driftsstøtte Vent|Ventilasjon", "Vent driftstøtte" }, { "Newsec TM Energivurdering|", "Energivurdering" }, { "310 Sanitær, generelt|Vann", "310 Sanitær, generelt" }, { "Energivurdering, lav sats|", "Energivurdering" }, { "Vent Lett Vedlikehold, lav sats|", "Vent vedlikehold" }, { "330 Brannslokking|Kjøling", "330 Brannslokking" }, { "Energivurdering|Kjøling", "Energivurdering" }, { "driftsstøtte vent|", "Vent driftstøtte" }, { "400 elkraft generelt|elektro", "400 Elkraft generelt" }, { "reise/overnatting høy sats|ventilasjon", "Reise/overnatting" }, { "vedlikehold|", "Vann fordelingssystem vedlikehold" }, { "tilsyn|", "Vann fordelingssystem tilsyn" }, { "f-gass kontroll|vann", "Kjøl vedlikehold" }, { "bytte filter|automatikk", "Vent Bytte filter" }, { "rengjøring vent|automatikk", "Vent rengjøring" }, { "serviceledelse|ventilasjon", "Serviceleder" }, { "Lett vedlikehold|Vann", "Vann fordelingssystem vedlikehold" } };
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "561 Sentral driftskontroll|", "561 Sentral driftskontroll" }, { "lett vedlikehold|automatikk", "BA vedlikehold" }, { "tilsyn|automatikk", "BA tilsyn" }, { "rittal kjøl vedlikehold|kjøling", "Kjøl vedlikehold" }, { "vedlikehold|automatikk", "BA vedlikehold" }, { "bytte filter|kjøling", "Vent bytte filter" }, { "f-gass kontroll|kjøling", "F-gass" }, { "undervisningsbygg oslo kjøl vedlikehold|kjøling", "Kjøl vedlikehold" }, { "lett vedlikehold|kjøling", "Kjøl vedlikehold" }, { "rengjøring vent|kjøling", "Vent rengjøring" }, { "*vedlikeholdsservice kjøl, høy sats|kjøling", "Kjøl vedlikehold" }, { "oslobygg kjøl vedlikehold|", "Kjøl vedlikehold" }, { "kjøl vedlikehold, høy sats|kjøling", "Kjøl vedlikehold" }, { "kjøl vedlikehold, lav sats|kjøling", "Kjøl vedlikehold" }, { "rengjøring vent|", "Vent rengjøring" }, { "tilsyn|kjøling", "Kjøl tilsyn" }, { "*tilsynsservice kjøl, høy sats|kjøling", "Kjøl tilsyn" }, { "forebyggende vedlikehold|kjøling", "Kjøl vedlikehold" }, { "vedlikehold|kjøling", "Kjøl vedlikehold" }, { "bytte filter|vann", "Vent bytte filter" }, { "rengjøring vent|vann", "Vent rengjøring" }, { "tilsyn|vann", "Vann fordelingssystem tilsyn" }, { "vedlikehold|vann", "Vann fordelingssystem vedlikehold" }, { "*vedlikeholdsservice kjøl, høy sats|vann", "Kjøl vedlikehold" }, { "*vedlikeholdsservice kjøl, høy sats|ventilasjon", "Kjøl vedlikehold" }, { "vedlikehold|varme", "Vent vedlikehold" }, { "*lett vedlikehold vent, høy sats|ventilasjon", "Vent vedlikehold" }, { "kjøl lett vedlikehold, høy sats|kjøling", "Kjøl vedlikehold" }, { "bytte filter|ventilasjon", "Vent bytte filter" }, { "kjøl tilsyn, høy sats|kjøling", "Kjøl tilsyn" }, { "f_gass kontroll|", "F-gass" }, { "f_gass kontroll|kjøling", "F-gass" }, { "f-gass kontroll|ventilasjon", "F-gass" }, { "lett vedlikehold|ventilasjon", "Vent vedlikehold" }, { "rengjøring|ventilasjon", "Vent rengjøring" }, { "rengjøring vent|ventilasjon", "Vent rengjøring" }, { "tilsyn|ventilasjon", "Vent tilsyn" }, { "vedlikehold|ventilasjon", "Vent vedlikehold" }, { "*vedlikeholdsservice vent, høy sats|ventilasjon", "Vent vedlikehold" }, { "360 luftbehandling generelt|", "Vent vedlikehold" }, { "360 luftbehandling generelt|Ventilasjon", "Vent vedlikehold" }, { "365 luftbehandling|", "Vent vedlikehold" }, { "350 kulde og varmepumpe generelt|", "Kjøl vedlikehold" }, { "560 automatikk generelt|", "BA vedlikehold" }, { "832 prosjektledelse|", "Prosjektleder" }, { "830 servicetimer|", "Serviceleder" }, { "832 serviceledelse|", "Serviceleder" }, { "840 reise/overnatting/servicebil|", "Reise/overnatting" }, { "diett|", "Reise/overnatting" }, { "reise/overnatting|", "Reise/overnatting" }, { "reise / overnatting|", "Reise/overnatting" }, { "reise/overnatting lav sats|", "Reise/overnatting" }, { "reise/overnatting høy sats|", "Reise/overnatting" }, { "reise / overnatting|ventilasjon", "Reise/overnatting" }, { "apotek1 reise og overnatting|", "Reise/overnatting" }, { "serviceledelse|", "Serviceleder" }, { "320 varme generelt|vann", "320 Varme generelt" }, { "energivurdering|ventilasjon", "Energivurdering" }, { "f-gass kontroll|", "F-gass" }, { "fuktighetsmåling|kjøling", "Kjøl fuktighetsmåling" }, { "fuktighetsmåling|ventilasjon", "Kjøl fuktighetsmåling" }, { "underleverandør/utstyr.|", "Underleverandør/utstyr" }, { "underleverandør/utstyr.|vann", "Underleverandør/utstyr" }, { "bytte filter|", "Vent bytte filter" }, { "bytte forbruksmateriell|ventilasjon", "Vent bytte filter" }, { "filter inkl. i avtalen|", "Vent Filter inkl. i avtalen" }, { "filter inkl. i avtalen|ventilasjon", "Vent Filter inkl. i avtalen" }, { "kjøl vedlikehold, høy sats|", "Kjøl vedlikehold" }, { "kjøl lett vedlikehold, høy sats|", "Kjøl vedlikehold" }, { "kjøl vedlikehold, høy sats|vann", "Kjøl vedlikehold" }, { "reise/ overnatting lav sats|kjøling", "Reise/overnatting" }, { "[serviceledelse, lav sats|kjøling", "Serviceleder" }, { "vann fordelingssystem vedlikehold, høy sats|", "Vann fordelingssystem vedlikehold" }, { "kjøl tilsyn, høy sats|vann", "Kjøl tilsyn" }, { "Forebyggende vedlikehold Rittal|Kjøling", "Kjøl vedlikehold" }, { "Tilsynsservice|Kjøling", "Kjøl tilsyn" }, { "reise/overnatting lav sats|kjøling", "Reise/overnatting" }, { "serviceledelse, lav sats|kjøling", "Serviceleder" }, { "379 Kjøling, diverse|", "379 Kjøling, diverse" }, { "400 Elkraft generelt|", "400 Elkraft generelt" }, { "*lekkasjetest kjøleservice høy sats|kjøling", "F-gass" }, { "370 Kjøling generelt|", "370 Kjøling generelt" }, { "*Tilsynsservice kjøl, høy sats|Ventilasjon", "Kjøl tilsyn" }, { "Vent Driftstøtte, lav sats|Ventilasjon", "Vent driftstøtte" }, { "Driftsstøtte Vent|Ventilasjon", "Vent driftstøtte" }, { "Newsec TM Energivurdering|", "Energivurdering" }, { "310 Sanitær, generelt|Vann", "310 Sanitær, generelt" }, { "Energivurdering, lav sats|", "Energivurdering" }, { "Vent Lett Vedlikehold, lav sats|", "Vent vedlikehold" }, { "330 Brannslokking|Kjøling", "330 Brannslokking" }, { "Energivurdering|Kjøling", "Energivurdering" }, { "driftsstøtte vent|", "Vent driftstøtte" }, { "400 elkraft generelt|elektro", "400 Elkraft generelt" }, { "reise/overnatting høy sats|ventilasjon", "Reise/overnatting" }, { "vedlikehold|", "Vann fordelingssystem vedlikehold" }, { "tilsyn|", "Vann fordelingssystem tilsyn" }, { "f-gass kontroll|vann", "Kjøl vedlikehold" }, { "bytte filter|automatikk", "Vent Bytte filter" }, { "rengjøring vent|automatikk", "Vent rengjøring" }, { "serviceledelse|ventilasjon", "Serviceleder" }, { "Lett vedlikehold|Vann", "Vann fordelingssystem vedlikehold" } };
 
             string key = $"{NormalizeValue(fkName)}|{NormalizeValue(fkCategory)}";
             if (map.ContainsKey(key))
@@ -814,9 +1045,24 @@ WHEN NOT MATCHED THEN INSERT (
 
                 foreach (SiebelAgreementItemRow lineItem in lineItems)
                 {
-                    var costLines = GetSiebelAgreementItemsCost(oracleConn, new[] { lineItem.LN_ROW_ID });
+                    List<SiebelAgreementItemCostRow> costLines = GetSiebelAgreementItemsCost(oracleConn, new[] { lineItem.LN_ROW_ID });
 
-                    foreach(var cost in costLines)
+                    if (costLines.Count == 0)
+                    {
+                        //Testa och se om det är en föräldralös
+                        costLines = GetSiebelAgreementItemsCostOneRow(oracleConn, lineItem.LN_ROW_ID);
+                    }
+                    else
+                    {
+                        //Kolla så att costLines har priser
+                        if (costLines.Sum(x => x.totalcost) == 0 && costLines.Sum(x => x.costprassignment) == 0)
+                        {
+                            costLines[0].costprassignment = lineItem.Costprice;
+                            costLines[0].totalcost = lineItem.EST_REV_AMT;
+                        }
+                    }
+
+                    foreach (var cost in costLines)
                     {
                         SfContractLineItemRow sfLineItem = GetSfContractLineItem(conn, cost.LN_ROW_ID);
 
@@ -994,7 +1240,6 @@ WHEN NOT MATCHED THEN INSERT (
             }
 
             foreach (var ln in lineItems)
-
                 report.AddRange(ProcessAgreementLine(conn, oracleConn, token, contract, ln, ocpkey, apiurl));
 
             return report;
@@ -1005,7 +1250,22 @@ WHEN NOT MATCHED THEN INSERT (
 
             var report = new List<ContractLineItemReport>();
 
-            var costLines = GetSiebelAgreementItemsCost(oracleConn, new[] { ln.LN_ROW_ID });
+            List<SiebelAgreementItemCostRow> costLines = GetSiebelAgreementItemsCost(oracleConn, new[] { ln.LN_ROW_ID });
+
+            if(costLines.Count == 0)
+            {
+                //Testa och se om det är en föräldralös
+                costLines = GetSiebelAgreementItemsCostOneRow(oracleConn, ln.LN_ROW_ID);
+            }
+            else
+            {
+                //Kolla så att costLines har priser
+                if(costLines.Sum(x => x.totalcost) == 0  && costLines.Sum(x => x.costprassignment) == 0)
+                {
+                    costLines[0].costprassignment = ln.Costprice;
+                    costLines[0].totalcost = ln.EST_REV_AMT;
+                }
+            }
 
             if (costLines.Count == 0)
             {
@@ -1087,26 +1347,6 @@ WHEN NOT MATCHED THEN INSERT (
                     {
                         report.AddRange(ProcessAgreementCostLine(conn, token, contract, ln, cost, ocpkey, apiurl));
                         string prodName = GetSfProduct(cost.T13Name, ln.Prod_Catg_CD);
-                        // report.Add(New ContractLineItemReport With {
-                        // .avtale = contract.name,
-                        // .ordrenr = contract.OrderNumber__c,
-                        // .costcenter = contract.CostCenterId__c,
-                        // .lv1_id = ln.LN_ROW_ID,
-                        // .lv1_asset = ln.ASSET_ID,
-                        // .lv1_ponum = ln.PO_NUM,
-                        // .lv1_fabric = ln.FABRIC_CD,
-                        // .lv1_name = ln.T13Name,
-                        // .lv1_prodcat = ln.Prod_Catg_CD,
-                        // .lv2_name = cost.T13Name,
-                        // .lv2_id = cost.ROW_ID,
-                        // .lv2_cost = cost.costprassignment,
-                        // .lv2_totcost = cost.totalcost,
-                        // .lv2_partno = cost.PART_NUM,
-                        // .lv2_ordrenr = cost.PO_NUM,
-                        // .lv2_qty = cost.QTY_REQ,
-                        // .lv2_desc = $"{cost.T13Name}|{ln.Prod_Catg_CD}",
-                        // .errmsg = $"Mapped to: {prodName}"
-                        // })
                     }
                 }
             }
@@ -1153,8 +1393,8 @@ WHEN NOT MATCHED THEN INSERT (
                 decimal sfQuantity = rec["Quantity"].ToObject<decimal>();
                 decimal sfUnitPrice = rec["UnitPrice"].ToObject<decimal>();
                 decimal sfCostPrice = rec["CostPrice__c"].ToObject<decimal>();
-                //decimal sfActualQuantity = rec["ActualQuantity__c"].ToObject<decimal>();
-                //decimal sfActualCost = rec["ActualCost__c"].ToObject<decimal>();
+                decimal sfActualQuantity = rec["ActualQuantity__c"]?.ToObject<decimal?>() ?? 0m;
+                decimal sfActualCost = rec["ActualCost__c"]?.ToObject<decimal?>() ?? 0m;
                 string sfProduct = rec["Product2Id"].ToObject<string>();
                 string sfAssetId = rec["AssetId"].ToObject<string>();
 
@@ -1170,8 +1410,8 @@ WHEN NOT MATCHED THEN INSERT (
                 }
 
 
-                //else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice && sfActualQuantity == quantity && sfActualCost == costPrice)
-                else if (sfAssetId == assetId && sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice)
+                else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice && sfActualQuantity == quantity && sfActualCost == costPrice)
+                //else if (sfAssetId == assetId && sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice)
                 {
 
                     return false;
@@ -1198,11 +1438,11 @@ WHEN NOT MATCHED THEN INSERT (
                                                                             , new JProperty("body"
                                                                             , new JObject(
                                                                                       new JProperty("Quantity", quantity)
-                                                                                      //, new JProperty("ActualQuantity__c", quantity)
+                                                                                      , new JProperty("ActualQuantity__c", quantity)
                                                                                       , new JProperty("UnitPrice", unitPrice)
                                                                                       , new JProperty("CostPrice__c", costPrice)
                                                                                       , new JProperty("AssetId", assetId)
-                                                                                      //, new JProperty("ActualCost__c", costPrice)
+                                                                                      , new JProperty("ActualCost__c", costPrice)
                                                                              )
                                                                      )
                                                                     )
@@ -1574,8 +1814,8 @@ WHEN NOT MATCHED THEN INSERT (
         private static SfPostResult PostServiceContractLineItem(string token, string serviceContractId, string pricebookEntryId, int? quantity, decimal? unitPrice, decimal? listPrice, string description, string assetId, string locationId, string ocpkey, string apiurl)
         {
 
-            //var body = new JObject(new JProperty("ServiceContractId", serviceContractId), new JProperty("PricebookEntryId", pricebookEntryId), new JProperty("Quantity", quantity), new JProperty("ActualQuantity__c", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", listPrice), new JProperty("ActualCost__c", listPrice), new JProperty("Description", description), new JProperty("AssetId", assetId), new JProperty("LocationId", locationId));
-            var body = new JObject(new JProperty("ServiceContractId", serviceContractId), new JProperty("PricebookEntryId", pricebookEntryId), new JProperty("Quantity", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", listPrice), new JProperty("Description", description), new JProperty("AssetId", assetId), new JProperty("LocationId", locationId));
+            var body = new JObject(new JProperty("ServiceContractId", serviceContractId), new JProperty("PricebookEntryId", pricebookEntryId), new JProperty("Quantity", quantity), new JProperty("ActualQuantity__c", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", listPrice), new JProperty("ActualCost__c", listPrice), new JProperty("Description", description), new JProperty("AssetId", assetId), new JProperty("LocationId", locationId));
+            //var body = new JObject(new JProperty("ServiceContractId", serviceContractId), new JProperty("PricebookEntryId", pricebookEntryId), new JProperty("Quantity", quantity), new JProperty("UnitPrice", unitPrice), new JProperty("CostPrice__c", listPrice), new JProperty("Description", description), new JProperty("AssetId", assetId), new JProperty("LocationId", locationId));
 
             var composite = new JObject(new JProperty("compositeRequest", new JArray(new JObject(new JProperty("method", "POST"), new JProperty("url", "/services/data/v62.0/sobjects/ContractLineItem"), new JProperty("referenceId", "newLineItem"), new JProperty("body", body)))));
 

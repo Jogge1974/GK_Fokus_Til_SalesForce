@@ -199,12 +199,11 @@ namespace MigrateFokusToSF
        AND T1.BU_ID = T7.ROW_ID
        AND T44.STAT_CD = 'Active'
        " + deptClause + @"
-AND T44.ROW_ID = '1-24A0HX'       
 AND T1.BU_ID = T18.PAR_ROW_ID(+)
        AND ((T44.TEST_AGREE_FLG = 'N') AND (T44.CONTRACT_FLG = 'N'))
        order by T36.DEPT_NUM,T44.NAME
 ";
-            //AND T44.ROW_ID = '1-24A0HX'
+            //AND T44.ROW_ID = '1-75NH0K'
 
             using (var cmd = new OracleCommand(sql, connection))
             {
@@ -786,7 +785,10 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
             foreach (AvtaleRow rad in avtaler)
             {
                 nr += 1;
-                
+
+                //if (nr < 84)
+                //    continue;
+
                 if (rad.AvtaleNavn == "BIOS, Serviceavtale" || rad.AvtaleNavn == "Havnelageret, serviceavtale")
                 {
                     Debug.Print("Debug");

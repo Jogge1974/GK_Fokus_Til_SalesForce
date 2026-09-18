@@ -762,8 +762,8 @@ namespace MigrateFokusToSF
                 cmd.Parameters.AddWithValue("@costcenterno", row.CostCenterNo ?? (object)DBNull.Value);
                 cmd.Parameters.AddWithValue("@upd", DateTime.Now.ToString());
                 cmd.Parameters.AddWithValue("@email", row.Email ?? (object)DBNull.Value);
-                cmd.Parameters.AddWithValue("@phone", row.Phone.Substring(0, Math.Min(49, row.Phone.Length)) ?? (object)DBNull.Value);
-                cmd.Parameters.AddWithValue("@cellphone", row.CellPhone.Substring(0, Math.Min(49, row.CellPhone.Length)) ?? (object)DBNull.Value);
+                cmd.Parameters.AddWithValue("@phone", row.Phone != null ? row.Phone.Substring(0, Math.Min(49, row.Phone.Length)) : (object)DBNull.Value);
+                cmd.Parameters.AddWithValue("@cellphone", row.CellPhone != null ? row.CellPhone.Substring(0, Math.Min(49, row.CellPhone.Length)) : (object)DBNull.Value);
                 cmd.ExecuteNonQuery();
             }
         }
