@@ -23,3 +23,5 @@ appsettings.json
 docs/puppeteer-config.json
 
 /DP/Database/pp2Dataplatform.db
+/artifacts/agreement-buildcheck/Debug/net8.0
+/artifacts
