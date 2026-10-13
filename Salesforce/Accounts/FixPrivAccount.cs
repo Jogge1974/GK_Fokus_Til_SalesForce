@@ -806,6 +806,8 @@ JOIN tbl_sf_avtale av
 WHERE dp.customerGroupId IN ('11','40')
   AND sf.Id LIKE '001%'
 
+and dp.customerId='2000386'
+
 ORDER BY avtale_name";
 
             using (var cmd = new SqlCommand(sql, conn))
@@ -959,66 +961,61 @@ ORDER BY avtale_name";
 
             foreach (var k in Kunder)
             {
-                if (k.dp_id == "92f8fe51-4d03-4c52-b620-354c21d34318")
+                OwnerId = Conversions.ToString(FixPrivKunde(baseurl, ocpkey, k.sf_account_id));
+                var customers = GetDPCustomersBydPid(conn, k.dp_id);
+                var Locations = GetByggByAccountId(conn, k.AccountId);
+                var Contacts = GetContactsByAccountId(conn, k.AccountId);
+                var Avtaler = GetSfAvtaleByAccountId(conn, k.AccountId);
+                var svar = PostCustomerFix(token, customers[0], OwnerId, fk_row_id, ocpkey, baseurl);
+
+                Accountid = svar.Id;
+                AccountPersonID = GetAccountPersonId(baseurl, ocpkey, Accountid);
+                foreach (var cnt in Contacts)
                 {
-
-
-                    OwnerId = Conversions.ToString(FixPrivKunde(baseurl, ocpkey, k.sf_account_id));
-                    var customers = GetDPCustomersBydPid(conn, k.dp_id);
-                    var Locations = GetByggByAccountId(conn, k.AccountId);
-                    var Contacts = GetContactsByAccountId(conn, k.AccountId);
-                    var Avtaler = GetSfAvtaleByAccountId(conn, k.AccountId);
-                    var svar = PostCustomerFix(token, customers[0], OwnerId, fk_row_id, ocpkey, baseurl);
-
-                    Accountid = svar.Id;
-                    AccountPersonID = GetAccountPersonId(baseurl, ocpkey, Accountid);
-                    foreach (var cnt in Contacts)
+                    var Roles = GetContactRole(conn, cnt.row_id);
+                    ContactRela.UpsertSfAccountContactRelationRolesAsync(accessToken: token, baseUrl: baseurl, accountId: Accountid, contactId: cnt.sf_contactid, ocpkey: ocpkey, roles: Roles, failIfMultiple: true, clearIfEmpty: false, ocpApimSubscriptionKey: ocpkey);
+                    foreach (var bygg in Locations)
                     {
-                        var Roles = GetContactRole(conn, cnt.row_id);
-                        ContactRela.UpsertSfAccountContactRelationRolesAsync(accessToken: token, baseUrl: baseurl, accountId: Accountid, contactId: cnt.sf_contactid, ocpkey: ocpkey, roles: Roles, failIfMultiple: true, clearIfEmpty: false, ocpApimSubscriptionKey: ocpkey);
-                        foreach (var bygg in Locations)
+                        Locationid = bygg.bygg_sf_id;
+                        if (!string.IsNullOrEmpty(Locationid) && !string.IsNullOrEmpty(AccountPersonID))
                         {
-                            Locationid = bygg.bygg_sf_id;
-                            if (!string.IsNullOrEmpty(Locationid) && !string.IsNullOrEmpty(AccountPersonID))
+                            LogHelper.WriteLine("  -- Add Associated->Locations Relations");
+                            // For Each R In Roles
+                            // Dim svar5 = EnsureSfAssociatedLocationCompositeAsync(token, AccountPersonId, Locationid, baseurl, ocpkey, R).GetAwaiter.GetResult
+                            var svar3 = GetOracleContactData.EnsureSfAssociatedPrivLocationCompositeAsync(token, AccountPersonID, Locationid, baseurl, ocpkey, "Building").GetAwaiter().GetResult();
+                            // Next
+                            if (Roles.Count == 0)
                             {
-                                LogHelper.WriteLine("  -- Add Associated->Locations Relations");
-                                // For Each R In Roles
-                                // Dim svar5 = EnsureSfAssociatedLocationCompositeAsync(token, AccountPersonId, Locationid, baseurl, ocpkey, R).GetAwaiter.GetResult
-                                var svar3 = GetOracleContactData.EnsureSfAssociatedPrivLocationCompositeAsync(token, AccountPersonID, Locationid, baseurl, ocpkey, "Building").GetAwaiter().GetResult();
-                                // Next
-                                if (Roles.Count == 0)
-                                {
-                                    var svar5 = GetOracleContactData.EnsureSfAssociatedPrivLocationCompositeAsync(token, cnt.sf_contactid, Locationid, baseurl, ocpkey, "Invoice").GetAwaiter().GetResult();
-                                }
+                                var svar5 = GetOracleContactData.EnsureSfAssociatedPrivLocationCompositeAsync(token, cnt.sf_contactid, Locationid, baseurl, ocpkey, "Invoice").GetAwaiter().GetResult();
                             }
                         }
                     }
-                    foreach (var av in Avtaler)
-                        UpdateServiceContractAccount(baseurl, ocpkey, token, av.ContractId, Accountid, AccountPersonID);
-                    int avtalerUpd = UpdateSfAvtaleAccountId(conn, k.sf_account_id, Accountid);
-                    int byggUpd = UpdateSfByggAccountId(conn, k.sf_account_id, Accountid);
-                    int kontakterUpd = UpdateSfContactAccountId(conn, k.sf_account_id, Accountid);
-
-
-                    // Update av
-                    // AccountID -> tbl_sf_bygg
-                    // AccountID -> tbl_sf_avtale
-                    // AccountID -> tbl_sf_contact
-                    MigrateAccount.Save_SFAccount2(svar, conn);
-
-                    GetOracleContactData.DeleteAssociatedLocationsByAccountId(baseurl, ocpkey, k.AccountId);
-                    bool ok = DeleteAccountComposite(baseurl, ocpkey, conn, k.AccountId);
-
-                    if (ok)
-                    {
-                        LogHelper.WriteLine("Account slettet i SF og lokalt");
-                    }
-                    else
-                    {
-                        LogHelper.WriteLine("Feilet sletting");
-                    }
-
                 }
+                foreach (var av in Avtaler)
+                    UpdateServiceContractAccount(baseurl, ocpkey, token, av.ContractId, Accountid, AccountPersonID);
+                int avtalerUpd = UpdateSfAvtaleAccountId(conn, k.sf_account_id, Accountid);
+                int byggUpd = UpdateSfByggAccountId(conn, k.sf_account_id, Accountid);
+                int kontakterUpd = UpdateSfContactAccountId(conn, k.sf_account_id, Accountid);
+
+
+                // Update av
+                // AccountID -> tbl_sf_bygg
+                // AccountID -> tbl_sf_avtale
+                // AccountID -> tbl_sf_contact
+                MigrateAccount.Save_SFAccount2(svar, conn);
+
+                GetOracleContactData.DeleteAssociatedLocationsByAccountId(baseurl, ocpkey, k.AccountId);
+                bool ok = DeleteAccountComposite(baseurl, ocpkey, conn, k.AccountId);
+
+                if (ok)
+                {
+                    LogHelper.WriteLine("Account slettet i SF og lokalt");
+                }
+                else
+                {
+                    LogHelper.WriteLine("Feilet sletting");
+                }
+
             }
             return "ok";
         }

@@ -95,7 +95,60 @@ namespace MigrateFokusToSF
                         SaveSfContact(conn, c);
                     }
                 }
-                else if(existing.Count == 1)
+                else if (existing.Count == 0 && !string.IsNullOrEmpty(sfContact?["Id"]?.ToString()))
+                {
+                    var dbRow = new SfContactRow()
+                    {
+                        FkRowId = c.FkRowId,
+                        RowId = c.FkRowId, // eller c.RowId dersom du har eget felt. Må være stabil sammen med fk_rowid
+                        SfContactId = sfContact?["Id"]?.ToString(),
+                        FirstName = sfContact?["FirstName"]?.ToString(),
+                        LastName = sfContact?["LastName"]?.ToString(),
+                        SfAccountId = sfContact?["AccountId"]?.ToString(),
+                        Description = sfContact?["Description"]?.ToString(),
+                        Billing = c.Billing,
+                        Contact = c.Contact,
+                        OwnerId = null,        // sett hvis du har det i payload
+                        CostCenterNo = null,   // sett hvis du har det i payload
+                        Email = c.Email,
+                        Phone = c.Phone,
+                        CellPhone = c.CellPhone,
+                        ErrorMsg = null        // ✅ suksess
+                    };
+
+                    SaveSfContact(conn, dbRow);
+
+                    if (c.Billing is { } arg1 && arg1 == 1)
+                    {
+                        var Role = new SfContactRole();
+                        Role.Role = "Billing";
+                        Role.SfContactId = sfContact?["Id"]?.ToString();
+                        Role.SfAccountId = c.AccountId;
+                        Role.RowId = c.RowId;
+                        SaveContactRole(conn, Role);
+                    }
+                    else if (c.Contact is { } arg2 && arg2 == 1)
+                    {
+                        var Role = new SfContactRole();
+                        Role.Role = "Contact";
+                        Role.SfContactId = Role.SfContactId = sfContact?["Id"]?.ToString();
+                        Role.SfAccountId = c.AccountId;
+                        Role.RowId = c.RowId;
+                        SaveContactRole(conn, Role);
+                    }
+                    if (string.IsNullOrEmpty(sfContact?["Id"]?.ToString()) == false & string.IsNullOrEmpty(c.SfAccountId) == false)
+                    {
+                        var roles = new List<string>() { "Invoice Contact" };
+                        var result = ContactRela.UpsertSfAccountContactRelationRolesAsync(accessToken: sfToken, baseUrl: apiurl, accountId: c.SfAccountId, contactId: sfContact?["Id"]?.ToString(), ocpkey: ocpkey, roles: roles, failIfMultiple: true, clearIfEmpty: false, ocpApimSubscriptionKey: ocpkey);
+
+                        LogHelper.WriteLine(result.Action);
+                        LogHelper.WriteLine(result.Id);
+                        ConRes.SfId = sfContact?["Id"]?.ToString();
+                        c.SfContactId = sfContact?["Id"]?.ToString();
+                        SaveSfContact(conn, c);
+                    }
+                }
+                else if (existing.Count == 1)
                 {
                     SfContactRow tbl_contact_row = existing.First();
                     var res = UpdateContactInclPhone(conn, tbl_contact_row, c, ocpkey, apiurl, sfToken);
@@ -508,7 +561,7 @@ namespace MigrateFokusToSF
             }
         }
 
-        private static JObject GetContact(SqlConnection conn, string value, string ocpkey, string apiurl, string sfToken)
+        public static JObject GetContact(SqlConnection conn, string value, string ocpkey, string apiurl, string sfToken)
         {
 
             string token2 = MigrateAccount.GetSalesforceTokenProd();
@@ -548,7 +601,7 @@ namespace MigrateFokusToSF
 
 
 
-        private static SfResult PostToSalesforce(SqlConnection conn, string json, SfContactRow c, string ocpkey, string apiurl, string sftoken)
+        public static SfResult PostToSalesforce(SqlConnection conn, string json, SfContactRow c, string ocpkey, string apiurl, string sftoken)
         {
 
             using (var client = new HttpClient())
@@ -695,7 +748,7 @@ namespace MigrateFokusToSF
             }
         }
 
-        private static void SaveSfContact(SqlConnection conn, SfContactRow row)
+        public static void SaveSfContact(SqlConnection conn, SfContactRow row)
         {
             if (row is null)
                 throw new ArgumentNullException(nameof(row));
@@ -784,12 +837,23 @@ namespace MigrateFokusToSF
 
         #region Helpers
 
-        private static string MakeSafeEmail(string email)
+        public static string MakeSafeEmail(string email)
         {
             if (string.IsNullOrWhiteSpace(email))
             {
                 return Guid.NewGuid().ToString("N") + "@prod-sf.invalid";
             }
+
+            //Specialare
+            if (email == "thor.dremailto:thor.drechsler%40bilinord.nochsler@bilinord.no")
+                email = "thor.drechsler@bilinord.no";
+            if (email == "54348@circlekeurope.com / albr3@cirklekeurope.com")
+                email = "54348@circlekeurope.com";
+            if (email == "helge haavaag <helge.haavaag@nemus.no>")
+                email = "helge.haavaag@nemus.no";
+
+            email = email.Replace(" ", "").Trim();
+
             return email;
         }
 

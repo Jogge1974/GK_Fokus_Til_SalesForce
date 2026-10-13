@@ -64,25 +64,10 @@ namespace MigrateFokusToSF
             var prodkeys = dpUtil.Main2("prod");
             string url = sourceUrl; // kunde-info (kilde-mal for PUT) hentes alltid fra dP PROD, uavhengig av skrive-mål (apiurl)
 
-            // Dim ocpkey = prodkeys.FirstOrDefault(Function(k) k.KeyName = "OcpApimSubscriptionKey").KeyValue
-            // Dim customerConfig As New OAuthConfig With {
-            // .ClientId = prodkeys.First(Function(k) k.KeyName = "customer_clientid").KeyValue,
-            // .ClientSecret = prodkeys.First(Function(k) k.KeyName = "customer_clientSecret").KeyValue,
-            // .Scope = prodkeys.First(Function(k) k.KeyName = "customer_api_scope_url").KeyValue,
-            // .TokenUrl = prodkeys.First(Function(k) k.KeyName = "customer_token_url").KeyValue,
-            // .TenantId = "2ee9dc6c-c8c5-4dc5-becd-502e17631358",
-            // .OcpSubscriptionKey = prodkeys.First(Function(k) k.KeyName = "OcpApimSubscriptionKey").KeyValue
-            // }
-
-
             var rp = new List<object>();
             int cnt = 0;
 
-
-
             var custdata = GetAccounts.Get_SFAccountByCustomerSFID(customerId, conn);
-
-
 
             var dpCust = GetAccounts.Get_dPCustomerByReskontro(conn, custdata.CustomerID__c);
 
@@ -141,38 +126,6 @@ namespace MigrateFokusToSF
                 custObj["Salesforce"] = custdata.ExternalID__c;
                 hasChanged = true;
             }
-            // If custObj("externalSystemIds") Is Nothing OrElse custObj("externalSystemIds").Type = JTokenType.Null Then
-            // ext = New JObject()
-            // custObj("externalSystemIds") = ext
-            // hasChanged = True
-            // Else
-            // ext = TryCast(custObj("externalSystemIds"), JObject)
-            // If ext Is Nothing Then
-            // ' hvis noe er galt (array/string) – overskriv kontrollert
-            // ext = New JObject()
-            // custObj("externalSystemIds") = ext
-            // hasChanged = True
-            // End If
-            // End If
-
-            // ' --- sjekk Salesforce-verdi ---
-            // Dim existingSfId As String = If(ext("Salesforce") IsNot Nothing, ext("Salesforce").ToString(), Nothing)
-
-            // If existingSfId <> custdata.ExternalID__c Then
-            // ext("Salesforce") = custdata.ExternalID__c
-            // hasChanged = True
-            // End If
-
-            // Dim ext As JObject
-
-            // If custObj("externalSystemIds") Is Nothing OrElse custObj("externalSystemIds").Type = JTokenType.Null Then
-            // ext = New JObject()
-            // custObj("externalSystemIds") = ext
-            // Else
-            // ext = CType(custObj("externalSystemIds"), JObject)
-            // End If
-
-            // ext("Salesforce") = custdata.ExternalID__c
 
             string utcNow = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ");
             if (hasChanged)
@@ -315,6 +268,65 @@ namespace MigrateFokusToSF
                 var ocp = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "OcpApimSubscriptionKey", false));
 
                 if (lv_url is null || ocp is null)
+                {
+                    throw new Exception("Mangler required keys (customer_put / OcpApimSubscriptionKey)");
+                }
+
+                string url = $"{apiurl}/customerdataplatform/v1/customers/Upsert";
+                // Dim ocpKey As String = ocp.keyvalue
+
+                using (var client = new HttpClient())
+                {
+
+                    // Headers (1–1)
+                    client.DefaultRequestHeaders.Clear();
+                    client.DefaultRequestHeaders.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", ocpkey);
+                    client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + p_token);
+
+                    var content = new StringContent(p_body, Encoding.UTF8, "application/json");
+
+                    // PUT
+                    var response = client.PutAsync(url, content).Result;
+
+                    response.EnsureSuccessStatusCode();
+
+                    // Les respons (samme som Invoke-RestMethod)
+                    string responseJson = response.Content.ReadAsStringAsync().Result;
+
+                    // Parse respons (for å hente id hvis ønskelig)
+                    var json = JObject.Parse(responseJson);
+                    string lv_Tag = json["id"]?.ToString();
+
+                    return true;
+                }
+            }
+
+            catch (System.Net.WebException ex)
+            {
+                LogHelper.WriteLine(ex.Message);
+                return false;
+            }
+
+            catch (Exception ex)
+            {
+                LogHelper.WriteLine(ex.ToString());
+                return false;
+            }
+
+        }
+
+        public static bool UpdateCustomerWithSalesforceId(string p_body, string p_token, IEnumerable<object> p_keys, string ocpkey, string apiurl)
+        {
+
+            try
+            {
+                // Finn URL fra keys (customer_put)
+                var dp_url = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "customer_put", false));
+
+                // Finn OCP key
+                var ocp = p_keys.FirstOrDefault(x => Operators.ConditionalCompareObjectEqual(((dynamic)x).keyname, "OcpApimSubscriptionKey", false));
+
+                if (dp_url is null || ocp is null)
                 {
                     throw new Exception("Mangler required keys (customer_put / OcpApimSubscriptionKey)");
                 }

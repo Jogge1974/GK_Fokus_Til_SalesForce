@@ -1,3 +1,4 @@
+using System;
 using System.Net.Mail;
 using System.Text.RegularExpressions;
 
@@ -6,6 +7,36 @@ namespace MigrateFokusToSF
 
     public class EmailHelper
     {
+
+        public static string ValidEmail(string email)
+        {
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                return null;
+            }
+
+            string value = email.Trim();
+
+            try
+            {
+                var address = new MailAddress(value);
+                string domain = address.Host.ToLowerInvariant();
+                string domainPattern = @"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+" + "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])$";
+
+                if(string.Equals(address.Address, value, StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(domain, domainPattern))
+                {
+                    return email;
+                }
+                else
+                {
+                    return null;
+                }
+            }   
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
 
         public static string ConvertToInvalidEmail(string email, string name, string fallbackDomain = "uat-sf.invalid")
         {

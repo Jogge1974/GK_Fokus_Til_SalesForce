@@ -31,6 +31,8 @@ namespace MigrateFokusToSF
         public string ErrMsg { get; set; }
         public string ExternalID__c { get; set; }
         public string AccountId { get; set; }
+        public string IsActive { get; set; }
+        public string Category { get; set; }
     }
 
     public class OracleSystemAsset

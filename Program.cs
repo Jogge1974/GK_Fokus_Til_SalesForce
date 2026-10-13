@@ -1,9 +1,10 @@
 // === ServiceNext build 2026-08-13-AE — nyeste kode; verifiser mot siste git-commit ===
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic.CompilerServices;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic.CompilerServices;
 
 namespace MigrateFokusToSF
 {
@@ -14,41 +15,61 @@ namespace MigrateFokusToSF
         {
 
             // Hovedjobb – én av: Avtale, Assets, Techvask, Kunde, Prosjekt, AvtaleReport, ProsjektReport, fixjobs
-            string Job = "fixjobs"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / "Prosjekt" / ...
+            string Job = "Avtale"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / "Prosjekt" / ...
                                    // Under-jobb – brukes kun når Job = "fixjobs" (ReportDpOwnerCase, MigrateToSql, FixContact,
                                    // FixBuilding, FixUAT, FixContactPhone, FixAssets, DeleteWO, FixPrivKunde, Prod2Test,
                                    // GetByggContactIdAndAvtaleID, SyncContractStartDates, SyncSalesforceLocationsToBygg)
-            string subjob = "ClearContactPhone";   //SyncServiceContractStartDates   SyncWorkOrderStartDates
+            string subjob = "UpdateDataplattformenWithLocationIdFromSalesforce";    //InsertAccounts UpdateAccounts   //SyncServiceContractStartDates   SyncWorkOrderStartDates
 
-            string Env = "PROD"; // PROD  / TEST
+            string Env = "TEST"; // PROD  / TEST     SalesForce-environment
             string dep = AppConfig.DefaultDepartmentId;
 
+            string sql_environment = "TEST";
+            string dp_environment = "TEST";
+
             // === Keys ===
-            var keys = dpUtil.Main2("test");
-            var prodKeys = dpUtil.Main2("prod");
+            var keys = dpUtil.Main2("test");   
+            var prodKeys = dpUtil.Main2(dp_environment);
 
             // === URLs ===
-
+            #region Settings
             // Oracle-innstillinger leses fra appsettings.json / Oracle settings are read from appsettings.json
             var oracleSettings = AppConfig.Oracle;
+            string ocpkey_sf = "";
+            string ocpkey_dp = "";
             string ocpkey = "";
-            string ocpKey2 = keys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
+            
             string AssetOwner = "";
             // -- Prod
             string ocpKeyProd2 = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
 
             // SQLite-sti, ocp-nøkkel, URL og Asset-eier styres av miljøet (konfig i appsettings.json)
             AssetOwner = AppConfig.AssetOwner(Env);
+            
             // Initier SQL Server connection-factory for valgt miljø.
-            Database.Init(AppConfig.SqlServerConnectionString(Env));
+            Database.Init(AppConfig.SqlServerConnectionString(sql_environment));
+            string url_sf = AppConfig.ApiUrl(Env);
+            string url_dp = AppConfig.ApiUrl(dp_environment);
             string url = AppConfig.ApiUrl(Env);
+
+
             if (Env == "TEST")
             {
-                ocpkey = ocpKey2;
+                ocpkey = keys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
+                ocpkey_sf = keys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
             }
             else
             {
-                ocpkey = ocpKeyProd2;
+                ocpkey = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
+                ocpkey_sf = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
+            }
+            if (dp_environment == "TEST")
+            {
+                ocpkey_dp = keys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
+            }
+            else
+            {
+                ocpkey_dp = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue;
             }
 
 
@@ -67,7 +88,8 @@ namespace MigrateFokusToSF
                 Scope = prodKeys.First(k => k.KeyName == "customer_api_scope_url").KeyValue,
                 TokenUrl = prodKeys.First(k => k.KeyName == "customer_token_url").KeyValue,
                 TenantId = AppConfig.TenantId,
-                OcpSubscriptionKey = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue
+                OcpSubscriptionKey = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue,
+                Url = prodKeys.First(k => k.KeyName == "customer_put").KeyValue,
             };
             var EmpsConfig = new OAuthConfig()
             {
@@ -105,19 +127,20 @@ namespace MigrateFokusToSF
                 Scope = AppConfig.OAuthScope("Building"),
                 TokenUrl = prodKeys.First(k => k.KeyName == "customer_token_url").KeyValue,
                 TenantId = AppConfig.TenantId,
-                OcpSubscriptionKey = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue
+                OcpSubscriptionKey = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue,
+                Url = prodKeys.First(k => k.KeyName == "building_put").KeyValue,
             };
 
             var customerConfigTest = new OAuthConfig()
             {
-                ClientId = keys.First(k => k.KeyName == "customer_clientid").KeyValue,
-                ClientSecret = keys.First(k => k.KeyName == "customer_clientSecret").KeyValue,
-                Scope = keys.First(k => k.KeyName == "customer_api_scope_url").KeyValue,
-                TokenUrl = keys.First(k => k.KeyName == "customer_token_url").KeyValue,
+                ClientId = prodKeys.First(k => k.KeyName == "customer_clientid").KeyValue,
+                ClientSecret = prodKeys.First(k => k.KeyName == "customer_clientSecret").KeyValue,
+                Scope = prodKeys.First(k => k.KeyName == "customer_api_scope_url").KeyValue,
+                TokenUrl = prodKeys.First(k => k.KeyName == "customer_token_url").KeyValue,
                 TenantId = AppConfig.TenantId,
                 OcpSubscriptionKey = prodKeys.First(k => k.KeyName == "OcpApimSubscriptionKey").KeyValue
             };
-
+            #endregion
             string tokenProjProd = dpUtil.GetTokenProject(ProKeys);
             string tokenWorkProd = Conversions.ToString(dpUtil.GetTokenWorkOrder(WorkConfig));
             string tokenBuildingProd = SFToken.GetTokenCustomer(BuildingConfig);
@@ -146,48 +169,52 @@ namespace MigrateFokusToSF
                             // 8. Attributes
                             // 9. ContractLineItems
                             // 10. Maintplant
-                            string jobId = $"Avtaler-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            //LogHelper.WriteLine("Starter jobb");
-                            //GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0);
-                            //LogHelper.WriteLine("Ferdig jobb");
 
-                            //// Viktig for å flushe logger
-                            //Serilog.Log.CloseAndFlush();
-                            //jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            //LogHelper.WriteLine("Starter jobb");
-                            //sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env);
-                            //LogHelper.WriteLine("Ferdig jobb");
+                            string speciellAvtale = "";
+                            //string speciellAvtale = "'1-GREA8X'";
+                            //string speciellAvtale = "'1-HNRGHF', '1-HNRGHF', '1-HNRGHF'";
+
+                            string jobId = $"Avtaler-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0, speciellAvtale: speciellAvtale);
+                            LogHelper.WriteLine("Ferdig jobb");
+
+                            // Viktig for å flushe logger
+                            Serilog.Log.CloseAndFlush();
+                            jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
+                            LogHelper.WriteLine("Ferdig jobb");
 
                             // Viktig for å flushe logger
                             Serilog.Log.CloseAndFlush();
                             jobId = $"LineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             LogHelper.WriteLine("Starter jobb");
-                            ContractLineItems.UpdateSfLineItems(conn, connection, ocpkey, url, dep, () => MigrateAccount.GetSalesforceTokenProd());
+                            ContractLineItems.UpdateSfLineItems(conn, connection, ocpkey, url, dep, speciellAvtale: speciellAvtale);
                             LogHelper.WriteLine("Ferdig jobb");
 
                             //// Viktig for å flushe logger
                             //Serilog.Log.CloseAndFlush();
-                            //AttSync.SyncAllAttributeDefinitions(token, conn, url, ocpkey);
+                            ////AttSync.SyncAllAttributeDefinitions(token, conn, url, ocpkey);
 
                             //jobId = $"Techinfo-{DateTime.Now:yyyyMMdd-HHmmss}";
                             //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             //LogHelper.WriteLine("Starter jobb");
 
                             ////OBS!! BÖR JU BEGRÄNSAS SÅ VI INTE KÖR 100% ALLA GÅNGER. GÅR ATT FILTRERA PÅ BYGG
-                            //Attribute.ProcessSfComponentsTechInfo(conn, connection, token, ocpkey, url);
+                            //Attribute.ProcessSfComponentsTechInfo(conn, connection, token, ocpkey, url, dep, speciellAvtale);
                             //LogHelper.WriteLine("Ferdig jobb");
 
                             //// Viktig for å flushe logger
                             //Serilog.Log.CloseAndFlush();
-
-                            jobId = $"ValidateLineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            LogHelper.WriteLine("Starter jobb");
-                            CheckAndValidate.CheckUpdateSFLineitems(conn, connection, token, dep, ocpkey, url);
-                            LogHelper.WriteLine("Ferdig jobb");
+                            //jobId = $"ValidateLineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            //LogHelper.WriteLine("Starter jobb");
+                            //CheckAndValidate.CheckUpdateSFLineitems(conn, connection, token, dep, ocpkey, url, speciellAvtale: speciellAvtale);
+                            //LogHelper.WriteLine("Ferdig jobb");
 
                             //// Viktig for å flushe logger
                             //Serilog.Log.CloseAndFlush();
@@ -275,6 +302,20 @@ namespace MigrateFokusToSF
                             break;
                         }
 
+                    case "UppdateraKunderFraDP":
+                        {
+                            string jobId = $"UppdateraKunderFraDP-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            MigrateAccount.UpdateKunderFraDP(conn, customerConfig, url_dp);
+
+                            LogHelper.WriteLine("Ferdig jobb");
+
+                            // Viktig for å flushe logger
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
                     case "Prosjekt":
                         {
                             string jobId = $"Prosjekt-{DateTime.Now:yyyyMMdd-HHmmss}";
@@ -284,14 +325,14 @@ namespace MigrateFokusToSF
                             //int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
                             //string Antall2 = Projects.GetAllDPWorkOrders(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn);
 
-                            int Antall = Projects.GetDpProjectsToLocalAsync_CostCenter(conn, tokenProjProd, AppConfig.ApiUrl("PROD"), dep).GetAwaiter().GetResult();
-                            string Antall2 = Projects.GetDPWorkOrdersForCostCenter(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn, dep);
+                            //int Antall = Projects.GetDpProjectsToLocalAsync_CostCenter(conn, tokenProjProd, AppConfig.ApiUrl("PROD"), dep).GetAwaiter().GetResult();
+                            //string Antall2 = Projects.GetDPWorkOrdersForCostCenter(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn, dep);
 
-                            CostCenters.SyncCostCentersFromSalesforce(url, token, ocpkey, conn).GetAwaiter().GetResult();
-                            CostCenters.SyncServiceTerritories(url, token, ocpkey, conn).GetAwaiter().GetResult();
+                            //CostCenters.SyncCostCentersFromSalesforce(url, token, ocpkey, conn).GetAwaiter().GetResult();
+                            //CostCenters.SyncServiceTerritories(url, token, ocpkey, conn).GetAwaiter().GetResult();
 
-                            workorders.UpdateProjects(conn, customerConfig, ocpkey, url, AppConfig.DefaultDepartmentId, Env);
-                            workorders.UpdateProjectData(conn, token, url, ocpkey, AppConfig.DefaultDepartmentId, Env, connection);
+                            //workorders.UpdateProjects(conn, customerConfig, ocpkey, url, AppConfig.DefaultDepartmentId, Env);
+                            //workorders.UpdateProjectData(conn, token, url, ocpkey, AppConfig.DefaultDepartmentId, Env, connection);
                             workorders.UpdateWorkOrderLineItems(conn, token, url, ocpkey, AppConfig.DefaultDepartmentId, Env, connection);
                             if (Env == "PROD")
                             {
@@ -324,7 +365,9 @@ namespace MigrateFokusToSF
                             Serilog.Log.CloseAndFlush();
                             break;
                         }
-                    
+
+
+//Jörgens nya                    
                     case "UpdateAvtalelinjer": // -- Oppdaterer Avtalelinjer med manglende data til Salesforce                   //Jörgens
                         {
                             string jobId = $"UpdateAvtalelinjer-{DateTime.Now:yyyyMMdd-HHmmss}";
@@ -336,6 +379,16 @@ namespace MigrateFokusToSF
                             break;
                         }
 
+                    case "UppdateraAllaOrcalekunder":
+                        {
+                            string jobId = $"UppdateraAllaOrcalekunder-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            MigrateAccount.PrestageOracleCustomers(conn, connection);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
                     case "Bygg":        //Uppdaterar SalesForce med nya byggnader från Fokus                          //Jörgens
                         {
                             // OBS!! LÄGG TILL KONTROLL PÅ LISTA MED GILTIGA POSTNUMMER - Finns i excel (har nog fått av Christina på mail)
@@ -352,6 +405,177 @@ namespace MigrateFokusToSF
                             Serilog.Log.CloseAndFlush();
                             break;
                         }   // Bygg
+
+                    case "UpdateAllPhonenumber":
+                        {
+                            IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
+                            ContactRela.UppdateraAllaTelefonnummer(token, url, ocpkey, conn);
+                            break;
+                        }
+
+                    case "UpdatePhonenumber":
+                        {
+                            IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
+                            ContactRela.UppdateraTelefonnummerForKoststed(dep, token, url, ocpkey, conn);
+                            break;
+                        }
+
+                    case "ClearContactPhone":    //Jørgen funktion før att rensa 0:or från telefonnummer
+                        {
+                            ContactRela.RensaNollorItelefonnummer(token, url, ocpkey, conn);
+                            break;
+                        }
+
+                    case "UpdateAccounts":
+                        {
+                            var jobId = $"UppdateAccounts-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            // Sätt befintliga Bedrifts-kunder som egentligen är privata till X{customerId}
+                            Account.UpdateAccountCustomerId(token, url, ocpkey, conn);
+
+                            break;
+                        }
+
+                    case "InsertAccounts":
+                        {
+                            var jobId = $"InsertAccounts-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, customerConfig.ClientId, customerConfig.ClientSecret, customerConfig.Scope, customerConfig.OcpSubscriptionKey);
+                            // Skapa upp nya kunder i Salesforce enligt lista. Kunder som redan är skapade som privata kunder utviken
+                            Account.InsertAccountCustomer(token, token_dp, url_sf, url_dp, ocpkey_sf, ocpkey_dp, conn);
+                            break;
+                        }
+
+                    case "UpdateTempTableWithIdFromSalesforce":
+                        {
+                            var jobId = $"UpdateTempTableWithIdFromSalesforce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, customerConfig.ClientId, customerConfig.ClientSecret, customerConfig.Scope, customerConfig.OcpSubscriptionKey);
+                            // Skapa upp nya kunder i Salesforce enligt lista. Kunder som redan är skapade som privata kunder utviken
+                            Account.UpdateTempTableWithSalesforceId(token, url_sf, ocpkey_sf, conn);
+                            break;
+                        }
+
+                    case "UpdateDataplattformenWithIdFromSalesforce":
+                        {
+                            var jobId = $"UpdateDataplattformenWithIdFromSalesforce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, customerConfig.ClientId, customerConfig.ClientSecret, customerConfig.Scope, customerConfig.OcpSubscriptionKey);
+                            // Skapa upp nya kunder i Salesforce enligt lista. Kunder som redan är skapade som privata kunder utviken
+                            Account.UpdateDpWithSalesforceId(token_dp, customerConfig.Url, customerConfig.OcpSubscriptionKey, conn);
+                            break;
+                        }
+
+                    case "UpdateTblSfByggWithLocationIdFromSalesforce":     //Bygg - uppdatera tbl_sf_Bygg med korrekt ExternalId från Salesforce
+                        {
+                            var jobId = $"UpdateTblSfByggWithLocationIdFromSalesforce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            Bygg.UpdateTblSfByggWithSalesforceId(dep, token, url_sf, ocpkey_sf, conn);
+                            break;
+                        }
+
+                    case "UpdateDataplattformenWithLocationIdFromSalesforce":     //Bygg - uppdatera Dataplattformens Bygg med korrekt ExternalId från Salesforce
+                        {
+                            var jobId = $"UpdateDataplattformenWithLocationIdFromSalesforce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, BuildingConfig.ClientId, BuildingConfig.ClientSecret, BuildingConfig.Scope, BuildingConfig.OcpSubscriptionKey);
+                            Bygg.GetAndUpdateDpWithSalesforceId(dep, token_dp, url, BuildingConfig.Url, BuildingConfig.OcpSubscriptionKey, conn);
+                            break;
+                        }
+
+                    case "UppdateraDataplattformenMedProjektdata":
+                        {
+                            var jobId = $"UppdateraDataplattformenMedProjektdata-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            ProjectdataToDataplattform.Update(conn, dep, token, url_sf, ocpkey_sf,
+                                tokenProjProd, AppConfig.ApiUrl("PROD"), ocpkey_dp);
+                            break;
+                        }
+
+                    case "HamtaAllaContracLineItemsFromSalesforceTillTbl_Salesforce_ContractLineItems":
+                        {
+                            var jobId = $"ContractLineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            ServiceContractLineItems.GetAllContractLineItemsFromSalesForceByCostCenter(dep, token, url_sf, ocpkey_sf, conn);
+                            break;
+                        }
+
+                    case "SyncServiceContractStartDates":
+                        {
+                            int companyId = 210;
+                            string jobId = $"FixJobs-ContractStartDates-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb - sammenligner avtalenes StartDate i Salesforce og dP");
+
+                            //Borde ju vara synkat
+                            Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+
+                            ContractStartDateSync.Run(conn, token, url, ocpkey, companyId);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
+                    case "SyncWorkOrderStartDates":    //Entrepriser
+                        {
+                            int companyId = 210;
+                            string jobId = $"FixJobs-WorkOrderStartDates-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb - sammenligner avtalenes StartDate i Salesforce og dP");
+
+                            //Borde ju vara synkat
+                            //Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+
+                            ContractStartDateSync.RunWorkOrders(conn, token, url, ocpkey, companyId);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
+                    case "SyncSalesforceLocationsToBygg":
+                        {
+                            string jobId = $"FixJobs-SalesforceLocationsToBygg-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine($"Starter jobb - synkroniserer Salesforce Location til tbl_sf_Bygg (Env={Env})");
+                            SalesforceLocationToByggSync.Run(conn, token, url, ocpkey);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
+                    case "UppdateraKontaktpersonerPaAvtalISalesForce":
+                        {
+                            string specielleAvtaler = "";
+                            //string specielleAvtaler = "'1-61CV3I'";
+                            //string specielleAvtaler = "'1-HNRGHF','1-HNRGHF','1-HNRGHF'";
+
+                            string jobId = $"UppdateraKontaktpersonerPaAvtalISalesForce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine($"Starter jobb - oppdaterer kontaktpersoner (Env={Env})");
+                            ContactRela.UppdateraKontakterPaAvtal(dep, token, url, ocpkey, conn, connection, specielleAvtaler: specielleAvtaler);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
+
+
+
+
+
+
+
+
+
+
+
                     // ===================== FIX-/HJELPEJOBBER =====================
                     // Sett Job = "fixjobs" og velg konkret jobb med subjob-variabelen øverst.
                     case "fixjobs":
@@ -486,12 +710,6 @@ namespace MigrateFokusToSF
                                         break;
                                     }
 
-                                case "ClearContactPhone":    //Jørgen funktion før att rensa 0:or från telefonnummer
-                                    {
-                                        ContactRela.RensaNollorItelefonnummer(token, url, ocpkey, conn);
-                                        break;
-                                    }
-
                                 case "FixAssets":
                                     {
                                         var svc = new SfSystemLocationSyncService(apiUrl: url, ocpKey: ocpkey, AssetOwner);
@@ -507,14 +725,14 @@ namespace MigrateFokusToSF
 
                                 case "FixPrivKunde": // Bytter fra Business til Privatkunde
                                     {
-                                        string Acc = "001UB00000XSdzWYAT";
-                                        string Avtale = "810UB00000DeWPtYAN";
-                                        string newAccountId = "001UB00000cnaquYAA";
-                                        string newcontactid = "003UB00000vsY8nYAE"; // -- PersonContactId hentes fra AccountObjektet
-                                        GetOracleContactData.DeleteAssociatedLocationsByAccountId(url, ocpkey, Acc);
-                                        SalesforceGatewayService.UpdateServiceContractAccount(url, ocpkey, token, Avtale, newAccountId, newcontactid);
-                                        string svaret = SalesforceGatewayService.DeleteAccountContactRelationsByAccountId(url, ocpkey, Acc);
-                                        bool ok = SalesforceGatewayService.DeleteAccountComposite(url, ocpkey, conn, Acc);
+                                        //string Acc = "001UB00000XSdzWYAT";
+                                        //string Avtale = "810UB00000DeWPtYAN";
+                                        //string newAccountId = "001UB00000cnaquYAA";
+                                        //string newcontactid = "003UB00000vsY8nYAE"; // -- PersonContactId hentes fra AccountObjektet
+                                        //GetOracleContactData.DeleteAssociatedLocationsByAccountId(url, ocpkey, Acc);
+                                        //SalesforceGatewayService.UpdateServiceContractAccount(url, ocpkey, token, Avtale, newAccountId, newcontactid);
+                                        //string svaret = SalesforceGatewayService.DeleteAccountContactRelationsByAccountId(url, ocpkey, Acc);
+                                        //bool ok = SalesforceGatewayService.DeleteAccountComposite(url, ocpkey, conn, Acc);
                                         var Svar = SalesforceGatewayService.FixPrivKunder(url, ocpkey, conn);
                                         break;
                                     }
@@ -556,49 +774,6 @@ namespace MigrateFokusToSF
                                         LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                                         LogHelper.WriteLine("Starter jobb - henter avtale detaljer (bygg, contact, ID) fra Salesforce");
                                         FixJobs.GetByggContactIdAndAvtaleID(conn, ocpkey, url, token);
-                                        LogHelper.WriteLine("Ferdig jobb");
-                                        Serilog.Log.CloseAndFlush();
-                                        break;
-                                    }
-
-                                case "SyncServiceContractStartDates":
-                                    {
-                                        int companyId = 210;
-                                        string jobId = $"FixJobs-ContractStartDates-{DateTime.Now:yyyyMMdd-HHmmss}";
-                                        LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                                        LogHelper.WriteLine("Starter jobb - sammenligner avtalenes StartDate i Salesforce og dP");
-
-                                        //Borde ju vara synkat
-                                        Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
-
-                                        ContractStartDateSync.Run(conn, token, url, ocpkey, companyId);
-                                        LogHelper.WriteLine("Ferdig jobb");
-                                        Serilog.Log.CloseAndFlush();
-                                        break;
-                                    }
-
-                                case "SyncWorkOrderStartDates":    //Entrepriser
-                                    {
-                                        int companyId = 210;
-                                        string jobId = $"FixJobs-WorkOrderStartDates-{DateTime.Now:yyyyMMdd-HHmmss}";
-                                        LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                                        LogHelper.WriteLine("Starter jobb - sammenligner avtalenes StartDate i Salesforce og dP");
-
-                                        //Borde ju vara synkat
-                                        //Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
-
-                                        ContractStartDateSync.RunWorkOrders(conn, token, url, ocpkey, companyId);
-                                        LogHelper.WriteLine("Ferdig jobb");
-                                        Serilog.Log.CloseAndFlush();
-                                        break;
-                                    }
-
-                                case "SyncSalesforceLocationsToBygg":
-                                    {
-                                        string jobId = $"FixJobs-SalesforceLocationsToBygg-{DateTime.Now:yyyyMMdd-HHmmss}";
-                                        LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                                        LogHelper.WriteLine($"Starter jobb - synkroniserer Salesforce Location til tbl_sf_Bygg (Env={Env})");
-                                        SalesforceLocationToByggSync.Run(conn, token, url, ocpkey);
                                         LogHelper.WriteLine("Ferdig jobb");
                                         Serilog.Log.CloseAndFlush();
                                         break;

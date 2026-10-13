@@ -561,32 +561,60 @@ WHERE Name like @Name
             return results;
 
         }
-        public static List<ByggRecord> GetByggWithAccountAndSfId2(SqlConnection conn, string dep)
+        public static List<ByggRecord> GetByggWithAccountAndSfId2(SqlConnection conn, string dep, string speciellAvtale = "")
         {
 
             var results = new List<ByggRecord>();
 
-            string sql = @"select distinct b.bygg_row_id,
-                b.externalid,
-                b.locationType,
-                b.CountryCode,
-                b.PostalCode,
-                b.City,
-                b.StreetName,
-                b.latitude,
-                b.longitude,
-                b.bygg_sf_id,
-                b.errmsg,
-                b.ExternalID__c,
-                b.accountid 
-            from tbl_sf_bygg b
-            join tbl_sf_avtale a on a.AccountId = b.accountid 
-            where a.CostCenterId__c = '" + dep + @"'
-            AND avtaleid = '1-75NH0K'
-            AND b.accountid IS NOT NULL 
-              AND b.bygg_sf_id IS NOT NULL";
+            if (!string.IsNullOrEmpty(speciellAvtale))
+            {
+                speciellAvtale = $" and avtaleId in ({speciellAvtale}) ";
+            }
+            //string speciellAvtale = "and avtaleId in ('1-2G8PJD', '1-5G8Q6H', '1-6Y9OVW', '1-DDRS1N', '1-GREA8X')";
+            //string speciellAvtale = "";
 
-            //AND avtaleid = '1-75NH0K'
+            string sql = @"select distinct b.bygg_row_id,b.externalid,b.locationType,b.CountryCode,b.PostalCode,
+                b.City,b.StreetName,b.latitude,b.longitude,b.bygg_sf_id,b.errmsg,
+                b.ExternalID__c,b.accountid
+                from (
+                    select b1.* 
+                    from tbl_sf_bygg b1
+                    join tbl_sf_avtale a on a.AccountId = b1.accountid 
+                    where a.CostCenterId__c = '" + dep + @"'
+                    " + speciellAvtale + @"
+                    AND b1.accountid IS NOT NULL AND b1.bygg_sf_id IS NOT NULL
+
+                    union all
+
+                    select b2.* 
+                    from tbl_sf_bygg b2
+                    join tbl_sf_avtale a on a.byggId = b2.bygg_row_id 
+                    where a.CostCenterId__c = '" + dep + @"'
+                    " + speciellAvtale + @"
+                    AND a.byggId IS NOT NULL
+                ) b";
+
+//            string sql = @"select distinct b.bygg_row_id,
+//                b.externalid,
+//                b.locationType,
+//                b.CountryCode,
+//                b.PostalCode,
+//                b.City,
+//                b.StreetName,
+//                b.latitude,
+//                b.longitude,
+//                b.bygg_sf_id,
+//                b.errmsg,
+//                b.ExternalID__c,
+//                b.accountid 
+//            from tbl_sf_bygg b
+//            join tbl_sf_avtale a on a.AccountId = b.accountid 
+//            where a.CostCenterId__c = '" + dep + @"'
+//AND avtaleid = '1-GIZOCL'
+//            AND b.accountid IS NOT NULL 
+//              AND b.bygg_sf_id IS NOT NULL";
+
+            //AND avtaleid = '1-GIZOCL'
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -843,7 +871,7 @@ WHERE Name like @Name
 
         }
 
-        public static SfAssetSyncResult UpdateSFAssets(SqlConnection conn, OracleConnection connection, string sf_token, string ocpKey, string compositeUrl, string dep, string env)
+        public static SfAssetSyncResult UpdateSFAssets(SqlConnection conn, OracleConnection connection, string sf_token, string ocpKey, string compositeUrl, string dep, string env, string speciellAvtale = "")
         {
 
             var result = new SfAssetSyncResult();
@@ -855,12 +883,7 @@ WHERE Name like @Name
             List<ByggRecord> sf_bygg;
             if (dep.Length == 5)
             {
-                sf_bygg = GetByggWithAccountAndSfId2(conn, dep);
-
-                if (sf_bygg.Count == 0)
-                {
-
-                }
+                sf_bygg = GetByggWithAccountAndSfId2(conn, dep, speciellAvtale: speciellAvtale);
             }
             else if (dep.Length > 5)
             {
@@ -881,11 +904,23 @@ WHERE Name like @Name
             {
                 result.Messages.Add(b.StreetName + " - " + b.PostalCode + " " + b.City);
                 b_cnt += 1;
-                if (DateTime.UtcNow - startUtc >= TimeSpan.FromSeconds(3590d))
+
+                //if (b_cnt < 99)
+                //{
+                //    continue;
+                //}
+
+                //if (DateTime.UtcNow - startUtc >= TimeSpan.FromSeconds(3590d))
+                //{
+                //    sf_token = MigrateAccount.GetSalesforceTokenProd();
+                //    startUtc = DateTime.UtcNow;
+                //}
+                // 🔄 Refresh Salesforce-token vart 50:e bygg
+                if (b_cnt % 50 == 0)
                 {
                     sf_token = MigrateAccount.GetSalesforceTokenProd();
-                    startUtc = DateTime.UtcNow;
                 }
+
                 // LogHelper.WriteLine($"{b_cnt}/{sf_bygg.Count} - Bygg: {b.StreetName}")
                 LogHelper.Write($"{b_cnt}/{sf_bygg.Count} - Bygg: {b.StreetName}");
                 var systems = sfAssetsOracle.GetAssetLevel1FromOracle(connection, b.ByggRowId);
@@ -901,6 +936,7 @@ WHERE Name like @Name
                 foreach (var a in systems)
                 {
                     s_cnt += 1;
+
                     LogHelper.Write($" - System: {s_cnt}/{systems.Count} | {a.Systemnr} - {a.Produkt}");
                     // Console.Write($" - System: {s_cnt}/{systems.Count} | {a.Systemnr} - {a.Produkt}")
                     result.SystemsProcessed += 1;
@@ -1318,7 +1354,8 @@ WHERE Name like @Name
 
                         // LogHelper.WriteLine(" Exists.")
                         string asset_sf_id = sf_system.asset_sf_id;
-                        result.Existing.Add(new AssetRecord2()
+
+                        var asset = new AssetRecord2()
                         {
                             asset_id = sf_system.asset_id,
                             asset_sf_id = asset_sf_id,
@@ -1326,7 +1363,15 @@ WHERE Name like @Name
                             Type__c = sf_system.Type__c,
                             ParentID = null,
                             level = 0
-                        });
+                        };
+
+                        if(b.ByggSfId != null && sf_system.LocationId != b.ByggSfId)
+                        {
+                            asset.LocationId = b.ByggSfId;
+                            SaveSFAssetRecord(conn, asset);
+                        }
+
+                        result.Existing.Add(asset);
 
                         var assets = GetAssetLevel2FromOracle(connection, a.Asset_Row_ID);
 

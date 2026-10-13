@@ -31,7 +31,7 @@ namespace MigrateFokusToSF
             return string.Join(",", depList.Select(d => "'" + d.Replace("'", "''") + "'"));
         }
 
-        public static List<Domain.Models.AvtaleRow> GetAvtalerNOfromOracle(OracleConnection connection, IEnumerable<string> depList, bool allDepartments = false)
+        public static List<Domain.Models.AvtaleRow> GetAvtalerNOfromOracle(OracleConnection connection, IEnumerable<string> depList, bool allDepartments = false, string speciellAvtale = "")
         {
 
             var result = new List<Domain.Models.AvtaleRow>();
@@ -46,6 +46,11 @@ namespace MigrateFokusToSF
             if (!allDepartments)
             {
                 deptClause = "AND T36.DEPT_NUM in (" + BuildOracleInList(depList) + ")";
+            }
+
+            if(!string.IsNullOrEmpty(speciellAvtale))
+            {
+                speciellAvtale = " AND T44.ROW_ID in (" + speciellAvtale + ")";
             }
 
 
@@ -199,11 +204,13 @@ namespace MigrateFokusToSF
        AND T1.BU_ID = T7.ROW_ID
        AND T44.STAT_CD = 'Active'
        " + deptClause + @"
+       " + speciellAvtale + @"
 AND T1.BU_ID = T18.PAR_ROW_ID(+)
        AND ((T44.TEST_AGREE_FLG = 'N') AND (T44.CONTRACT_FLG = 'N'))
        order by T36.DEPT_NUM,T44.NAME
 ";
-            //AND T44.ROW_ID = '1-75NH0K'
+            //AND T44.ROW_ID = '1-FGGQEC'
+            //AND T44.ROW_ID in ('1-2G8PJD', '1-5G8Q6H', '1-6Y9OVW', '1-DDRS1N', '1-GREA8X')
 
             using (var cmd = new OracleCommand(sql, connection))
             {
@@ -760,7 +767,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
 
             return null;
         }
-        public static void ProcessAvtaler(SqlConnection conn, OracleConnection oracleConn, string dep, OAuthConfig CustKeys, string ocpkey, string apiurl, int totalComponents)
+        public static void ProcessAvtaler(SqlConnection conn, OracleConnection oracleConn, string dep, OAuthConfig CustKeys, string ocpkey, string apiurl, int totalComponents, string speciellAvtale = "")
         {
 
             var startTime = DateTime.Now;
@@ -776,7 +783,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
             var accounts = LoadAllSfAccounts(conn);
 
             // 🔹 Hent avtaler fra Oracle
-            var avtaler = GetAvtalerNOfromOracle(oracleConn, new List<string>() { dep }).OrderBy(a => a.AvtaleNavn).ToList();
+            var avtaler = GetAvtalerNOfromOracle(oracleConn, new List<string>() { dep }, speciellAvtale: speciellAvtale).OrderBy(a => a.AvtaleNavn).ToList();
 
             // For Each rad In avtaler.Where(Function(x) x.AvtaleNavn = "Nesveien 29, Moss Jesu Kristi Kirke")
             int nr = 0;
@@ -802,12 +809,19 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                 // $"Component {componentIndex}/{totalComponents} | Elapsed {elapsed:hh\:mm\:ss}"
                 // )
 
-                // 🔄 Refresh Salesforce-token ca hver time
-                if (DateTime.UtcNow - tokenStart >= TimeSpan.FromSeconds(3590d))
+                //// 🔄 Refresh Salesforce-token ca hver time
+                //if (DateTime.UtcNow - tokenStart >= TimeSpan.FromSeconds(3590d))
+                //{
+                //    sfToken = MigrateAccount.GetSalesforceTokenProd();
+                //    tokenStart = DateTime.UtcNow;
+                //}
+                // 🔄 Refresh Salesforce-token vart 50:e avtal
+                if (nr % 50 == 0)
                 {
                     sfToken = MigrateAccount.GetSalesforceTokenProd();
                     tokenStart = DateTime.UtcNow;
                 }
+
 
                 // 🔹 Finn konto (først presis, så fallback)
                 var account = LoadSfAccount(conn, rad.RESKONTRO, rad.ORGNO);
@@ -1104,11 +1118,11 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
 
                     //StartDato ska hæntes fra Dataplattformen
                     List <DpProject> dpProjects = GetDpProjects(conn, rad.PO_NUM.Replace("2-", ""), rad.GK_SELSKAP);
-                    if (dpProjects.Count > 1)
+                    if (dpProjects != null && dpProjects.Count > 1)
                     {
                         LogHelper.WriteLine($"  -- For mange Dataplattformprosjekter er funnet for Avtale {avtaleUpdate[0].AVTALEID}, {avtaleUpdate[0].AvtaleNavn}. Ingen Update 4 genomført.");
                     }
-                    else if (dpProjects.Count == 0)
+                    else if (dpProjects == null || dpProjects.Count == 0)
                     {
                         LogHelper.WriteLine($"  -- ⚠️ Ingen DpProject funnet for Avtale {avtaleUpdate[0].AVTALEID}, {avtaleUpdate[0].AvtaleNavn}. Ingen Update 4 genomført.");
                     }
@@ -2453,7 +2467,7 @@ ORDER BY T16.PROD_CATG_CD";
 
             }
         }
-        private static Domain.Models.SfContactRow MapOracleToContact(Domain.Models.AvtaleRow rad, bool isBilling)
+        public static Domain.Models.SfContactRow MapOracleToContact(Domain.Models.AvtaleRow rad, bool isBilling)
         {
 
             if (isBilling)

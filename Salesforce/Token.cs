@@ -13,6 +13,7 @@ namespace MigrateFokusToSF
         public string Scope { get; set; }
         public string TokenUrl { get; set; }
         public string OcpSubscriptionKey { get; set; }
+        public string Url { get; set; }
     }
 
     static class SFToken

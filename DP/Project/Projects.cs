@@ -133,6 +133,9 @@ namespace MigrateFokusToSF
                     row["status"] = (p["status"]?.ToString()) ?? (object)DBNull.Value;
                     row["buildingId"] = (p["building"]?["buildingId"]?.ToString()) ?? (object)DBNull.Value;
                     row["contract"] = (p["contract"]?.ToString()) ?? (object)DBNull.Value;
+                    row["externalSystems"] = p["externalSystems"]?.ToString();
+                    row["relatedValues"] = p["relatedValues"]?.ToString();
+                    row["building"] = p["building"]?.ToString();
                     row["id"] = (p["id"]?.ToString()) ?? (object)DBNull.Value;
                     dt.Rows.Add(row);
                 }
@@ -238,7 +241,7 @@ SELECT @@ROWCOUNT;";
             if (!string.IsNullOrEmpty(projectId))
                 uri += $"?ProjectId={projectId}";
 
-            string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id" };
+            string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id", "externalSystems", "relatedValues", "building" };
             var projects = new List<Dictionary<string, object>>();
             object fmtDate(DateTime? d) => d.HasValue ? d.Value.ToString("yyyy-MM-dd HH:mm:ss") : global::System.DBNull.Value;
 
@@ -284,6 +287,9 @@ SELECT @@ROWCOUNT;";
                         ["status"] = p["status"]?.ToString(),
                         ["buildingId"] = p["building"]?["buildingId"]?.ToString(),
                         ["contract"] = p["contract"]?.ToString(),
+                        ["externalSystems"] = p["externalSystems"]?.ToString(),
+                        ["relatedValues"] = p["relatedValues"]?.ToString(),
+                        ["building"] = p["building"]?.ToString(),
                         ["id"] = p["id"]?.ToString()
                     });
                 }
@@ -321,11 +327,13 @@ SELECT @@ROWCOUNT;";
             const string insertSql = @"INSERT INTO tbl_dp_projects_costcenter (
                                     projectId, name, type, parentProjectId, costCentreId, category1Id, productType, companyId,
                                     projectManagerEmployeeNr, sellerId, projectDuration_createdAt, dateFrom, dateTo, completedDate,
-                                    customerInfoId, customerReference, status, buildingId, contract, id)
+                                    customerInfoId, customerReference, status, buildingId, contract, id,
+                                    externalSystems, relatedValues, building)
                                 VALUES (
                                     @projectId, @name, @type, @parentProjectId, @costCentreId, @category1Id, @productType, @companyId,
                                     @projectManagerEmployeeNr, @sellerId, @projectDuration_createdAt, @dateFrom, @dateTo, @completedDate,
-                                    @customerInfoId, @customerReference, @status, @buildingId, @contract, @id);";
+                                    @customerInfoId, @customerReference, @status, @buildingId, @contract, @id,
+                                    @externalSystems, @relatedValues, @building);";
 
             using (var insertCommand = conn.CreateCommand())
             {

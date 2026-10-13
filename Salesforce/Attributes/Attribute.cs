@@ -48,6 +48,8 @@ namespace MigrateFokusToSF
         }
         public class SfComponent
         {
+            public string avtaleId { get; set; }
+            public string byggId { get; set; }
             public string asset_id { get; set; }
             public string name { get; set; }
             public string @type { get; set; }
@@ -68,35 +70,54 @@ namespace MigrateFokusToSF
             public string asset_sf_id { get; set; }
             public string errmsg { get; set; }
         }
-        public static List<SfComponent> GetSfComponents(SqlConnection conn)
+        public static List<SfComponent> GetSfComponents(SqlConnection conn, string dep, string speciellAvtale)
         {
+            if (!string.IsNullOrEmpty(speciellAvtale))
+            {
+                speciellAvtale = $" and a.avtaleid in ({speciellAvtale}) ";
+            }
 
-            string sql = @"SELECT
-    asset_id,
-    Name,
-    Type__c,
-    SerialNumber,
-    InstallDate,
-    OperatingHours__c,
-    OwnerId,
-    LocationId,
-    AccountId,
-    Description,
-    BusinessSegment__c,
-    Condition__c,
-    ConditionNote__c,
-    Manufacturer__c,
-    ServedArea__c,
-    ParentID,
-    level,
-    asset_sf_id,
-    errmsg
-FROM tbl_sf_asset
-WHERE Type__c = 'Component'
-  and asset_sf_id is not null
-and asset_sf_id = '02iba000004jUpFAAU'
-ORDER BY ParentID, Name";
-            //and asset_id = '1-3GK6OU'
+            string sql = @"SELECT a.avtaleid, a.byggId, comp.asset_id,comp.Name,comp.Type__c,comp.SerialNumber,comp.InstallDate,comp.OperatingHours__c
+                        ,comp.OwnerId,comp.LocationId,comp.AccountId,comp.Description,comp.BusinessSegment__c,comp.Condition__c,comp.ConditionNote__c
+                        ,comp.Manufacturer__c,comp.ServedArea__c,comp.ParentID,comp.level,comp.asset_sf_id,comp.errmsg
+                        from tbl_sf_avtale a
+                        left join tbl_sf_Bygg b on b.bygg_row_id=a.byggId
+                        left join (select * from tbl_sf_asset where level=0) syst on syst.LocationId=b.bygg_sf_id
+                        join (select * from tbl_sf_asset where level=1) comp on comp.ParentID=syst.asset_sf_id
+                        where 
+                        a.CostCenterId__c='" + dep + @"'
+                        " + speciellAvtale + @"
+                        and syst.asset_sf_id is not null
+                        order by a.avtaleid, comp.ParentID, comp.Name";
+
+            //            string sql = @"SELECT
+            //    s.asset_id,
+            //    s.Name,
+            //    s.Type__c,
+            //    s.SerialNumber,
+            //    s.InstallDate,
+            //    s.OperatingHours__c,
+            //    s.OwnerId,
+            //    s.LocationId,
+            //    s.AccountId,
+            //    s.Description,
+            //    s.BusinessSegment__c,
+            //    s.Condition__c,
+            //    s.ConditionNote__c,
+            //    s.Manufacturer__c,
+            //    s.ServedArea__c,
+            //    s.ParentID,
+            //    s.level,
+            //    s.asset_sf_id,
+            //    s.errmsg
+            //from tbl_sf_avtale a 
+            //join tbl_sf_asset s on a.AccountId=s.AccountId
+            //WHERE s.Type__c = 'Component'
+            //and a.CostCenterId__c='" + dep + @"'
+            //and s.asset_sf_id is not null
+            //ORDER BY s.ParentID, s.Name";
+            //            //and a.avtaleid = '1-H21JRF'
+            //            //and asset_id = '1-3GK6OU'
 
             var result = new List<SfComponent>();
 
@@ -108,9 +129,17 @@ ORDER BY ParentID, Name";
                 {
 
                     while (reader.Read())
+                    {
+                        if(DbStr(reader, "byggId") == null)
+                        {
+                            LogHelper.WriteLine($"⚠️ Avtal {DbStr(reader, "avtaleId")} saknar ByggId.");
+                            continue;
+                        }
 
                         result.Add(new SfComponent()
                         {
+                            byggId = DbStr(reader, "byggId"),
+                            avtaleId = DbStr(reader, "avtaleId"),
                             asset_id = DbStr(reader, "asset_id"),
                             name = DbStr(reader, "Name"),
                             @type = DbStr(reader, "Type__c"),
@@ -132,13 +161,140 @@ ORDER BY ParentID, Name";
                             errmsg = DbStr(reader, "errmsg")
 
                         });
-
+                    }
                 }
             }
 
             return result;
 
         }
+        public static List<SfComponent> GetSfComponentsNy(SqlConnection conn, string asset_sf_id)
+        {
+
+            string sql = @"SELECT asset_id,Name,Type__c,SerialNumber,InstallDate,OperatingHours__c
+                        ,OwnerId,LocationId,AccountId,Description,BusinessSegment__c,Condition__c,ConditionNote__c
+                        ,Manufacturer__c,ServedArea__c,ParentID,level,asset_sf_id,errmsg
+                        from tbl_sf_asset where level=1 and parentid = '" + asset_sf_id + @"'
+                        order by asset_sf_id, Name";
+
+            var result = new List<SfComponent>();
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        result.Add(new SfComponent()
+                        {
+                            asset_id = DbStr(reader, "asset_id"),
+                            name = DbStr(reader, "Name"),
+                            @type = DbStr(reader, "Type__c"),
+                            serialnumber = DbStr(reader, "SerialNumber"),
+                            installdate = DbObj(reader, "InstallDate"),
+                            operatinghours = DbObj(reader, "OperatingHours__c"),
+                            ownerid = DbStr(reader, "OwnerId"),
+                            locationid = DbStr(reader, "LocationId"),
+                            accountid = DbStr(reader, "AccountId"),
+                            description = DbStr(reader, "Description"),
+                            businesssegment = DbStr(reader, "BusinessSegment__c"),
+                            condition = DbStr(reader, "Condition__c"),
+                            conditionnote = DbStr(reader, "ConditionNote__c"),
+                            manufacturer = DbStr(reader, "Manufacturer__c"),
+                            servedarea = DbStr(reader, "ServedArea__c"),
+                            parentid = DbStr(reader, "ParentID"),
+                            level = DbStr(reader, "level"),
+                            asset_sf_id = DbStr(reader, "asset_sf_id"),
+                            errmsg = DbStr(reader, "errmsg")
+                        });
+                    }
+                }
+            }
+
+            return result;
+
+        }
+        public static List<SfComponent> GetSfSystems(SqlConnection conn, string byggId)
+        {
+
+            string sql = @"SELECT s.asset_id, s.asset_sf_id
+                        from tbl_sf_Bygg b
+                        join (select * from tbl_sf_asset where level=0) s on s.LocationId=b.bygg_sf_id
+                        where 
+                        b.bygg_row_id = '" + byggId + @"'
+                        and s.asset_sf_id is not null
+                        order by s.asset_id";
+
+            var result = new List<SfComponent>();
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+                    {
+                        result.Add(new SfComponent()
+                        {
+                            asset_id = DbStr(reader, "asset_id"),
+                            asset_sf_id = DbStr(reader, "asset_sf_id"),
+                        });
+                    }
+                }
+            }
+
+            return result;
+
+        }
+        public static List<SfComponent> GetBygg(SqlConnection conn, string dep, string speciellAvtale)
+        {
+            if(!string.IsNullOrEmpty(speciellAvtale))
+            {
+                speciellAvtale = $" and a.avtaleid in ({speciellAvtale}) ";
+            }
+
+            string sql = @"SELECT a.avtaleid, a.byggId
+                        from tbl_sf_avtale a
+                        left join tbl_sf_Bygg b on b.bygg_row_id=a.byggId
+                        where 
+                        a.CostCenterId__c='" + dep + @"'
+                        " + speciellAvtale + @"
+                        order by a.avtaleid, a.byggId";
+
+            var result = new List<SfComponent>();
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+                    {
+                        if (DbStr(reader, "byggId") == null)
+                        {
+                            LogHelper.WriteLine($"⚠️ Avtal {DbStr(reader, "avtaleId")} saknar ByggId.");
+                            continue;
+                        }
+
+                        result.Add(new SfComponent()
+                        {
+                            byggId = DbStr(reader, "byggId"),
+                            avtaleId = DbStr(reader, "avtaleId"),
+                        });
+                    }
+                }
+            }
+
+            return result;
+
+        }
+
+
         private static string DbStr(IDataRecord r, string name)
         {
             if (ReferenceEquals(r[name], DBNull.Value))
@@ -612,12 +768,12 @@ VALUES
             MaintPlanType.InvokeDbNonQuery(conn, sql, new Dictionary<string, object>() { { "row_id", row.row_id }, { "parent_id", row.parent_id }, { "typen", row.typen }, { "type_cd", row.type_cd }, { "qty", row.qty }, { "part_num_", row.part_num_ }, { "desc", row.desc }, { "name", row.name }, { "prodid", row.prodid }, { "sf_tech_id", sfTechId }, { "sf_parent_assetid", sfParentAssetId }, { "errormsg", errorMsg }, { "updatedt", DateTime.Now } });
 
         }
-        public static void  ProcessSfComponentsTechInfo(SqlConnection sqliteConn, OracleConnection oracleConn, string sf_token, string ocpkey, string apiurl)
+        public static void  ProcessSfComponentsTechInfo(SqlConnection conn, OracleConnection oracleConn, string sf_token, string ocpkey, string apiurl, string dep, string speciellAvtale)
         {
 
             var startTime = DateTime.Now;
 
-            var components = GetSfComponents(sqliteConn);
+            var components = GetSfComponents(conn, dep, speciellAvtale);
 
             sf_token = MigrateAccount.GetSalesforceTokenProd();
 
@@ -628,7 +784,7 @@ VALUES
             // -----------------------------
             var existing = new Dictionary<string, string>();
 
-            using (var cmd = sqliteConn.CreateCommand())
+            using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo";
                 //cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo where sf_parent_assetid='02iba000004jUpFAAU'";   //
@@ -640,109 +796,131 @@ VALUES
                 }
             }
 
-            int totalComponents = components.Count;
-            int componentIndex = 0;
+            ////Hämta alla bygg för Koststeded
+            //var byggList = GetBygg(conn, dep, speciellAvtale);
+            //int byggCounter = 0;
 
-            foreach (var component in components)
-            {
+            //foreach (var bygg in byggList)
+            //{
+            //    byggCounter++;
+            //    LogHelper.WriteLine($"{byggCounter} / {byggList.Count}. Bygg: {bygg.byggId} | Avtal: {bygg.avtaleId}");
 
-                componentIndex += 1;
+            //    //Hämta alla system för bygget
+            //    var systemIBygg = GetSfSystems(conn, bygg.byggId);
+            //    var systemCounter = 0;
 
-                var elapsed = DateTime.Now - startTime;
-                string elapsedText = elapsed.ToString(@"hh\:mm\:ss");
+            //    foreach (var system in systemIBygg)
+            //    {
+            //        systemCounter++;
+            //        LogHelper.WriteLine($"  {systemCounter} / {systemIBygg.Count}. System: {system.asset_id} | SFID: {system.asset_sf_id}");
 
-                LogHelper.WriteLine($"Processing Component {componentIndex}/{totalComponents} | Elapsed: {elapsedText}");
+            //        //Hämta alla komponenter för systemet
+            //        var components = GetSfComponentsNy(conn, system.asset_sf_id);
 
-                // LogHelper.WriteLine(
-                // $"Processing Component {componentIndex}/{totalComponents} | Elapsed: {elapsedText}"
-                // )
+                    int totalComponents = components.Count;
+                    int componentIndex = 0;
 
-                // -----------------------------
-                // Oracle: hent TechInfo
-                // -----------------------------
-                var techRows = GetTechInfoFromOracle(oracleConn, component.asset_id);
-
-                if (techRows is null || techRows.Count == 0)
-                {
-                    continue;
-                }
-
-                // -----------------------------
-                // Filtrering
-                // -----------------------------
-                var toProcess = new List<TechInfoRow>();
-
-                foreach (var row in techRows)
-                {
-
-                    if (string.IsNullOrWhiteSpace(row.desc) || row.desc.Trim().ToLower() == "blank")
+                    foreach (var component in components)
                     {
-                        //continue;
+                        componentIndex += 1;
+
+                        var elapsed = DateTime.Now - startTime;
+                        string elapsedText = elapsed.ToString(@"hh\:mm\:ss");
+
+                        LogHelper.WriteLine($"Avtal: {component.avtaleId}. Bygg: {component.byggId}. Processing Component {componentIndex}/{totalComponents} | Elapsed: {elapsedText}");
+
+                        // LogHelper.WriteLine(
+                        // $"Processing Component {componentIndex}/{totalComponents} | Elapsed: {elapsedText}"
+                        // )
+
+                        // -----------------------------
+                        // Oracle: hent TechInfo
+                        // -----------------------------
+                        var techRows = GetTechInfoFromOracle(oracleConn, component.asset_id);
+
+                        if (techRows is null || techRows.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        // -----------------------------
+                        // Filtrering
+                        // -----------------------------
+                        var toProcess = new List<TechInfoRow>();
+
+                        foreach (var row in techRows)
+                        {
+
+                            //if (string.IsNullOrWhiteSpace(row.desc) || row.desc.Trim().ToLower() == "blank")
+                            //{
+                            //    //continue;
+                            //}
+
+                            if (existing.ContainsKey(row.row_id) && !string.IsNullOrWhiteSpace(existing[row.row_id]))
+                            {
+                                continue;
+                            }
+
+                            // sett parent asset
+                            row.sf_parent_assetid = component.asset_sf_id;
+
+                            // AttributeDefinition
+                            row.AttributeDefinitionId = EnsureAttributeDefinition(row, sf_token, conn);
+
+                            if (!string.IsNullOrWhiteSpace(component.asset_sf_id))
+                            {
+                                toProcess.Add(row);
+                            }
+
+                        }
+
+                        // -----------------------------
+                        // Token refresh
+                        // -----------------------------
+                        if ((DateTime.UtcNow - tokenStart).TotalSeconds >= 3590d)
+                        {
+                            sf_token = MigrateAccount.GetSalesforceTokenProd();
+                            tokenStart = DateTime.UtcNow;
+                        }
+
+                        if (toProcess.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        // -----------------------------
+                        // BULK UPSERT
+                        // -----------------------------
+                        var bulkStart = DateTime.Now;
+
+                        var results = UpsertAssetAttributesBulk(toProcess, sf_token, apiurl, ocpkey);
+
+                        var bulkElapsed = DateTime.Now - bulkStart;
+
+                        // -----------------------------
+                        // Lagre resultat
+                        // -----------------------------
+                        foreach (var res in results)
+                        {
+
+                            var row = toProcess.FirstOrDefault(x => (x.row_id ?? "") == (res.row_id ?? ""));
+
+                            if (row is null)
+                                continue;
+
+                            SaveTechInfoAsset(conn, row, res.sf_tech_id, row.sf_parent_assetid, res.error);
+
+                        }
+
+                        LogHelper.WriteLine($" → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s");
+                        // LogHelper.WriteLine(
+                        // $"  → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s"
+                        // )
+
                     }
 
-                    if (existing.ContainsKey(row.row_id) && !string.IsNullOrWhiteSpace(existing[row.row_id]))
-                    {
-                        continue;
-                    }
-
-                    // sett parent asset
-                    row.sf_parent_assetid = component.asset_sf_id;
-
-                    // AttributeDefinition
-                    row.AttributeDefinitionId = EnsureAttributeDefinition(row, sf_token, sqliteConn);
-
-                    if (!string.IsNullOrWhiteSpace(component.asset_sf_id))
-                    {
-                        toProcess.Add(row);
-                    }
-
-                }
-
-                // -----------------------------
-                // Token refresh
-                // -----------------------------
-                if ((DateTime.UtcNow - tokenStart).TotalSeconds >= 3590d)
-                {
-                    sf_token = MigrateAccount.GetSalesforceTokenProd();
-                    tokenStart = DateTime.UtcNow;
-                }
-
-                if (toProcess.Count == 0)
-                {
-                    continue;
-                }
-
-                // -----------------------------
-                // BULK UPSERT
-                // -----------------------------
-                var bulkStart = DateTime.Now;
-
-                var results = UpsertAssetAttributesBulk(toProcess, sf_token, apiurl, ocpkey);
-
-                var bulkElapsed = DateTime.Now - bulkStart;
-
-                // -----------------------------
-                // Lagre resultat
-                // -----------------------------
-                foreach (var res in results)
-                {
-
-                    var row = toProcess.FirstOrDefault(x => (x.row_id ?? "") == (res.row_id ?? ""));
-
-                    if (row is null)
-                        continue;
-
-                    SaveTechInfoAsset(sqliteConn, row, res.sf_tech_id, row.sf_parent_assetid, res.error);
-
-                }
-
-                LogHelper.WriteLine($" → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s");
-                // LogHelper.WriteLine(
-                // $"  → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s"
-                // )
-
-            }
-
+            //    }
+            //}
             // -----------------------------
             // Ferdig
             // -----------------------------

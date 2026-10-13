@@ -69,12 +69,12 @@ WHERE
         }
 
         /// <summary>
-    /// dP-kunde slik den står i MÅL-miljøet (tbl_dp_customers_target, TEST eller PROD - se apiurl brukt
-    /// i MigrateAccountData) - for å avgjøre om mål-miljøet allerede er oppdatert. Slår KUN opp på
-    /// reskontro (customerId), IKKE dP sin egen id/dpid: dpid i tbl_sf_accounts er alltid PROD sin id
-    /// (kilden), mens TEST/PROD har hver sin id-serie for "samme" kunde - reskontro er det eneste
-    /// feltet som er stabilt på tvers av miljøene.
-    /// </summary>
+        /// dP-kunde slik den står i MÅL-miljøet (tbl_dp_customers_target, TEST eller PROD - se apiurl brukt
+        /// i MigrateAccountData) - for å avgjøre om mål-miljøet allerede er oppdatert. Slår KUN opp på
+        /// reskontro (customerId), IKKE dP sin egen id/dpid: dpid i tbl_sf_accounts er alltid PROD sin id
+        /// (kilden), mens TEST/PROD har hver sin id-serie for "samme" kunde - reskontro er det eneste
+        /// feltet som er stabilt på tvers av miljøene.
+        /// </summary>
         public static DataRow Get_dPCustomerTarget(SqlConnection connection, string reskontro)
         {
 
@@ -137,6 +137,31 @@ ELSE
             return result;
 
         }
+
+        public static MigrateAccount.KundToUpdate GetTempKund(string customerId, SqlConnection conn)
+        {
+            string query = $"SELECT kundnr, salesforce_dp_id FROM tbl_temp_privatkunder WHERE kundnr = {customerId}";
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = query;
+            var reader = cmd.ExecuteReader();
+
+            MigrateAccount.KundToUpdate result = null;
+
+            if (reader.Read())
+            {
+                result = new MigrateAccount.KundToUpdate()
+                {
+                    kundnr = reader["kundnr"].ToString(),
+                    salesforce_dp_id = reader["salesforce_dp_id"].ToString()
+                };
+            }
+
+            reader.Close();
+            return result;
+
+        }
+
+
 
     }
 }

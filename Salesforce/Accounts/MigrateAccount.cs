@@ -1,5 +1,12 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic;
+using Microsoft.VisualBasic.CompilerServices;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.Design;
 // === ServiceNext build 2026-08-20-A — nyeste kode; verifiser mot siste git-commit ===
 using System.Data;
 using System.Diagnostics;
@@ -13,12 +20,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Xml.Linq;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic;
-using Microsoft.VisualBasic.CompilerServices;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
 
 namespace MigrateFokusToSF
 {
@@ -205,11 +206,81 @@ CREATE TABLE tbl_sf_user (
                 string tokenProd = SFToken.GetTokenCustomer(CustKeys);
                 string SfToken = dpUtil.RequestToken("https://login.microsoftonline.com/2ee9dc6c-c8c5-4dc5-becd-502e17631358/oauth2/v2.0/token", CustKeys.ClientId, CustKeys.ClientSecret, CustKeys.Scope, ocpkey);
                 string tokenEmp = SFToken.GetTokenEmps(EmpsKeys);
-                var dpCustomersProd = GetAllDPCustomers(ocpkey, tokenProd, produrl, "210");
-                SaveDPCustomers(conn, dpCustomersProd);
+                //var dpCustomersProd = GetAllDPCustomers(ocpkey, tokenProd, produrl, "210");
+                //SaveDPCustomers(conn, dpCustomersProd);
                 // SyncDpData(conn, tokenEmp, EmpsKeys, tokenEmp, produrl)
-                // Dim results = SyncLocalSfAccountsFromSalesforce(conn, connection, SfToken, produrl, ocpkey, tokenProd, CustKeys)
+                //Dim results = SyncLocalSfAccountsFromSalesforce(conn, connection, SfToken, produrl, ocpkey, tokenProd, CustKeys)
                 UpdateDPAccounts(conn, tokenProd, false, produrl, ocpkey, CustKeys, tokenEmp, EmpsKeys, connection, env, sourceUrl, sourceOcpKey, sourceCustKeys);
+            }
+            // SaveDPCustomers(conn, dpCustomersProd)
+            catch (Exception ex)
+            {
+                LogHelper.WriteLine(ex.ToString());
+                dpUtil.WriteLog(ex);
+            }
+        }
+
+        public static void UpdateKunderFraDP(SqlConnection conn, OAuthConfig customerConfig, string url)
+        {
+            try
+            {
+                string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, customerConfig.ClientId, customerConfig.ClientSecret, customerConfig.Scope, customerConfig.OcpSubscriptionKey);
+                int counter = 0;
+                //Get customers fra DP
+                List<JsonElement> result;
+
+                using (var client = new HttpClient())
+                {
+
+                    // Headers
+                    client.DefaultRequestHeaders.Clear();
+                    client.DefaultRequestHeaders.Add("Ocp-Apim-Subscription-Key", customerConfig.OcpSubscriptionKey);
+                    client.DefaultRequestHeaders.Add("Ocp-Apim-Trace", "true");
+                    client.DefaultRequestHeaders.Add("api-version", "1");
+                    client.DefaultRequestHeaders.Add("Authorization", $"Bearer {token_dp}");
+
+                    string baseUri = $"{url}/customerdataplatform/v1/Customers?maxPageSize=3000&companyId=210";
+
+                    string requestUri = baseUri;
+
+                    do
+                    {
+                        result = new List<JsonElement>();
+                        var response = client.GetAsync(requestUri).GetAwaiter().GetResult();
+                        response.EnsureSuccessStatusCode();
+
+                        // Read JSON body
+                        string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        var doc = JsonDocument.Parse(json);
+
+                        // PowerShell: $data += ConvertFrom-Json
+                        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var element in doc.RootElement.EnumerateArray())
+                                result.Add(element.Clone());
+                        }
+
+                        counter += result.Count;
+
+                        SaveDPCustomers2(conn, result);
+
+                        // Read continuationToken from headers
+                        IEnumerable<string> argvalues = null;
+                        if (response.Headers.TryGetValues("continuationToken", out argvalues))
+                        {
+                            string tokenHeader = response.Headers.GetValues("continuationToken").FirstOrDefault();
+                            requestUri = $"{baseUri}&continuationToken={tokenHeader}";
+
+                            LogHelper.WriteLine($"{counter} / {result.Count}");
+                        }
+                        else
+                        {
+                            LogHelper.WriteLine($"Färdig.");
+                            break;
+                        }
+                    } while (true);
+                }
+
             }
             // SaveDPCustomers(conn, dpCustomersProd)
             catch (Exception ex)
@@ -3407,6 +3478,172 @@ WHEN NOT MATCHED THEN INSERT (
 
         }
 
+        public static void SaveDPCustomers2(SqlConnection connection, IEnumerable<JsonElement> customers)
+        {
+
+            string sql = @"IF EXISTS (SELECT 1 FROM tbl_dP_customers WHERE id = @id)
+                            BEGIN
+                                UPDATE tbl_dP_customers
+                                SET
+                                    companyId = @companyId,
+                                    companyRegistrationNumber = @companyRegistrationNumber,
+                                    customerId = @customerId,
+                                    nnNumber = @nnNumber,
+                                    name = @name,
+                                    industry = @industry,
+                                    currency = @currency,
+                                    creditRating = @creditRating,
+                                    creditRatingDate = @creditRatingDate,
+                                    paymentStatus = @paymentStatus,
+                                    paymentTermsId = @paymentTermsId,
+                                    customerGroupId = @customerGroupId,
+                                    ownerId = @ownerId,
+                                    createdBy = @createdBy,
+                                    updatedBy = @updatedBy,
+                                    createdAtUtc = @createdAtUtc,
+                                    updatedAtUtc = @updatedAtUtc,
+                                    lastUpdated = @lastUpdated,
+                                    lastUpdatedSalesforce = @lastUpdatedSalesforce,
+                                    address = @address,
+                                    contactInfo = @contactInfo,
+                                    externalSystemIds = @externalSystemIds,
+                                    relatedValues = @relatedValues,
+                                    systemIdReferences = @systemIdReferences,
+                                    eTag = @eTag,
+                                    glnNumber = @glnNumber
+                                WHERE id = @id;
+                            END
+                            ELSE
+                            BEGIN
+                                INSERT INTO tbl_dP_customers (
+                                    id,
+                                    companyId,
+                                    companyRegistrationNumber,
+                                    customerId,
+                                    nnNumber,
+                                    name,
+                                    industry,
+                                    currency,
+                                    creditRating,
+                                    creditRatingDate,
+                                    paymentStatus,
+                                    paymentTermsId,
+                                    customerGroupId,
+                                    ownerId,
+                                    createdBy,
+                                    updatedBy,
+                                    createdAtUtc,
+                                    updatedAtUtc,
+                                    lastUpdated,
+                                    lastUpdatedSalesforce,
+                                    address,
+                                    contactInfo,
+                                    externalSystemIds,
+                                    relatedValues,
+                                    systemIdReferences,
+                                    eTag,
+                                    glnNumber
+                                )
+                                VALUES (
+                                    @id,
+                                    @companyId,
+                                    @companyRegistrationNumber,
+                                    @customerId,
+                                    @nnNumber,
+                                    @name,
+                                    @industry,
+                                    @currency,
+                                    @creditRating,
+                                    @creditRatingDate,
+                                    @paymentStatus,
+                                    @paymentTermsId,
+                                    @customerGroupId,
+                                    @ownerId,
+                                    @createdBy,
+                                    @updatedBy,
+                                    @createdAtUtc,
+                                    @updatedAtUtc,
+                                    @lastUpdated,
+                                    @lastUpdatedSalesforce,
+                                    @address,
+                                    @contactInfo,
+                                    @externalSystemIds,
+                                    @relatedValues,
+                                    @systemIdReferences,
+                                    @eTag,
+                                    @glnNumber
+                                );
+                            END;";
+
+            using (var transaction = connection.BeginTransaction())
+            {
+                try
+                {
+                    using (var cmd = connection.CreateCommand())
+                    {
+                        cmd.CommandText = sql;
+                        cmd.Transaction = transaction;
+
+                        foreach (JsonElement c in customers)
+                        {
+
+                            cmd.Parameters.Clear();
+
+                            // Simple fields
+                            cmd.Parameters.AddWithValue("@id", string.IsNullOrEmpty(c.GetProperty("id").ToString()) ? global::System.DBNull.Value : c.GetProperty("id").ToString());
+                            cmd.Parameters.AddWithValue("@companyId", string.IsNullOrEmpty(c.GetProperty("companyId").ToString()) ? global::System.DBNull.Value : c.GetProperty("companyId").ToString());
+                            cmd.Parameters.AddWithValue("@companyRegistrationNumber", string.IsNullOrEmpty(c.GetProperty("companyRegistrationNumber").ToString()) ? global::System.DBNull.Value : c.GetProperty("companyRegistrationNumber").ToString());
+                            cmd.Parameters.AddWithValue("@customerId", string.IsNullOrEmpty(c.GetProperty("customerId").ToString()) ? global::System.DBNull.Value : c.GetProperty("customerId").ToString());
+                            cmd.Parameters.AddWithValue("@nnNumber", string.IsNullOrEmpty(c.GetProperty("nnNumber").ToString()) ? global::System.DBNull.Value : c.GetProperty("nnNumber").ToString());
+
+                            cmd.Parameters.AddWithValue("@name", string.IsNullOrEmpty(c.GetProperty("name").ToString()) ? global::System.DBNull.Value : c.GetProperty("name").ToString());
+                            cmd.Parameters.AddWithValue("@industry", string.IsNullOrEmpty(c.GetProperty("industry").ToString()) ? global::System.DBNull.Value : c.GetProperty("industry").ToString());
+                            cmd.Parameters.AddWithValue("@currency", string.IsNullOrEmpty(c.GetProperty("currency").ToString()) ? global::System.DBNull.Value : c.GetProperty("currency").ToString());
+                            cmd.Parameters.AddWithValue("@creditRating", string.IsNullOrEmpty(c.GetProperty("creditRating").ToString()) ? global::System.DBNull.Value : c.GetProperty("creditRating").ToString());
+                            cmd.Parameters.AddWithValue("@creditRatingDate", string.IsNullOrEmpty(c.GetProperty("creditRatingDate").ToString()) ? global::System.DBNull.Value : c.GetProperty("creditRatingDate").ToString());
+
+                            cmd.Parameters.AddWithValue("@paymentStatus", string.IsNullOrEmpty(c.GetProperty("paymentStatus").ToString()) ? global::System.DBNull.Value : c.GetProperty("paymentStatus").ToString());
+                            cmd.Parameters.AddWithValue("@paymentTermsId", string.IsNullOrEmpty(c.GetProperty("paymentTermsId").ToString()) ? global::System.DBNull.Value : c.GetProperty("paymentTermsId").ToString());
+                            cmd.Parameters.AddWithValue("@customerGroupId", string.IsNullOrEmpty(c.GetProperty("customerGroupId").ToString()) ? global::System.DBNull.Value : c.GetProperty("customerGroupId").ToString());
+
+                            cmd.Parameters.AddWithValue("@ownerId", string.IsNullOrEmpty(c.GetProperty("ownerId").ToString()) ? global::System.DBNull.Value : c.GetProperty("ownerId").ToString());
+                            cmd.Parameters.AddWithValue("@createdBy", string.IsNullOrEmpty(c.GetProperty("createdBy").ToString()) ? global::System.DBNull.Value : c.GetProperty("createdBy").ToString());
+                            cmd.Parameters.AddWithValue("@updatedBy", string.IsNullOrEmpty(c.GetProperty("updatedBy").ToString()) ? global::System.DBNull.Value : c.GetProperty("updatedBy").ToString());
+
+                            cmd.Parameters.AddWithValue("@createdAtUtc", string.IsNullOrEmpty(c.GetProperty("createdAtUtc").ToString()) ? global::System.DBNull.Value : c.GetProperty("createdAtUtc").ToString());
+                            cmd.Parameters.AddWithValue("@updatedAtUtc", string.IsNullOrEmpty(c.GetProperty("updatedAtUtc").ToString()) ? global::System.DBNull.Value : c.GetProperty("updatedAtUtc").ToString());
+                            cmd.Parameters.AddWithValue("@lastUpdated", string.IsNullOrEmpty(c.GetProperty("lastUpdated").ToString()) ? global::System.DBNull.Value : c.GetProperty("lastUpdated").ToString());
+                            cmd.Parameters.AddWithValue("@lastUpdatedSalesforce", string.IsNullOrEmpty(c.GetProperty("lastUpdatedSalesforce").ToString()) ? global::System.DBNull.Value : c.GetProperty("lastUpdatedSalesforce").ToString());
+
+                            // JSON objects → lagres som JSON-tekst
+                            cmd.Parameters.AddWithValue("@address", System.Text.Json.JsonSerializer.Serialize(c.GetProperty("address")));
+
+                            cmd.Parameters.AddWithValue("@contactInfo", System.Text.Json.JsonSerializer.Serialize(c.GetProperty("contactInfo")));
+
+                            cmd.Parameters.AddWithValue("@externalSystemIds", System.Text.Json.JsonSerializer.Serialize(c.GetProperty("externalSystemIds")));
+
+                            cmd.Parameters.AddWithValue("@relatedValues", System.Text.Json.JsonSerializer.Serialize(c.GetProperty("relatedValues")));
+
+                            cmd.Parameters.AddWithValue("@systemIdReferences", System.Text.Json.JsonSerializer.Serialize(c.GetProperty("systemIdReferences")));
+
+                            cmd.Parameters.AddWithValue("@eTag", string.IsNullOrEmpty(c.GetProperty("eTag").ToString()) ? global::System.DBNull.Value : c.GetProperty("eTag").ToString());
+                            cmd.Parameters.AddWithValue("@glnNumber", string.IsNullOrEmpty(c.GetProperty("glnNumber").ToString()) ? global::System.DBNull.Value : c.GetProperty("glnNumber").ToString());
+
+                            cmd.ExecuteNonQuery();
+                        }
+                    }
+
+                    transaction.Commit();
+                }
+                catch
+                {
+                    transaction.Rollback();
+                    throw;
+                }
+            }
+
+        }
+
         /// <summary>DEBUG: finnes denne dP-id-en (dpid) i dagens PROD-kilde (tbl_dP_customers)?</summary>
         public static bool DpIdExistsInProdSource(SqlConnection conn, string dpid)
         {
@@ -3499,6 +3736,12 @@ WHEN NOT MATCHED THEN INSERT (
             public string StatusSF { get; set; }
             public int AntallAvtaler { get; set; }
             public bool SfUpdate { get; set; }
+        }
+
+        public class KundToUpdate
+        {
+            public string kundnr { get; set; }
+            public string salesforce_dp_id { get; set; }
         }
 
         public static Task SyncDpOrgStructure(string ocpApimOrgKey, string clientOrgId, string clientOrgSecret, string scopeOrgStruktur, string dpUrl, string token, SqlConnection sqliteConnection)
@@ -3848,7 +4091,7 @@ VALUES (
             string sql = @"SELECT *
  FROM tbl_dP_customers
  WHERE paymentStatus = 'N' 
-AND customerId='2016585' order by Name;";
+AND customerId='2014969' order by Name;";
 
             using (var cmd = connection.CreateCommand())
             {
@@ -4122,7 +4365,7 @@ AND customerId='2016585' order by Name;";
             // Pre-stage alle Fokus-kunder én gang → tbl_ora_customers (lokal-først per kunde). Ikke-fatal.
             try
             {
-                PrestageOracleCustomers(conn, connection);
+                //PrestageOracleCustomers(conn, connection);
             }
             catch (Exception ex)
             {
@@ -4131,7 +4374,7 @@ AND customerId='2016585' order by Name;";
             // Pre-stage alle aktive avtaler (alle avdelinger) → tbl_ora_avtaler for eier-fallback (avtaleansvarlig). Ikke-fatal.
             try
             {
-                PrestageOracleAvtaler(conn, connection);
+                //PrestageOracleAvtaler(conn, connection);
             }
             catch (Exception ex)
             {
@@ -4142,7 +4385,7 @@ AND customerId='2016585' order by Name;";
             // Pre-stage alle SF-konti én gang → tbl_sf_customers (lokal-først i ...One). Ikke-fatal.
             try
             {
-                PrestageSfCustomers(conn, p_url, ocpkey, GetSalesforceTokenProd());
+                //PrestageSfCustomers(conn, p_url, ocpkey, GetSalesforceTokenProd());
             }
             catch (Exception ex)
             {
@@ -4152,7 +4395,7 @@ AND customerId='2016585' order by Name;";
             // Pre-stage alle SF-brukere én gang → tbl_sf_user (SF sin faktiske case). Fallback = per-KAM-oppslag.
             try
             {
-                PrestageSfUsers(conn, p_url, ocpkey, GetSalesforceTokenProd());
+                //PrestageSfUsers(conn, p_url, ocpkey, GetSalesforceTokenProd());
             }
             catch (Exception ex)
             {
@@ -4162,7 +4405,7 @@ AND customerId='2016585' order by Name;";
             // Synk lokal tbl_sf_accounts.owner fra ferske tbl_sf_customers (unngå stale eier).
             try
             {
-                ReconcileSfAccountsFromCustomers(conn);
+                //ReconcileSfAccountsFromCustomers(conn);
             }
             catch (Exception ex)
             {
@@ -4173,10 +4416,10 @@ AND customerId='2016585' order by Name;";
             // Fersk _EXP-tabell for denne kjøringen (V2 fyller den per kunde, CSV skrives til slutt).
             try
             {
-                EnsureExpiredKamTable(conn, true);
-                EnsureCreatedCustomersTable(conn, true);
-                EnsureFailedCreateTable(conn, true);
-                EnsureFailedSyncTable(conn, true);
+                //EnsureExpiredKamTable(conn, true);
+                //EnsureCreatedCustomersTable(conn, true);
+                //EnsureFailedCreateTable(conn, true);
+                //EnsureFailedSyncTable(conn, true);
             }
             catch (Exception ex)
             {
@@ -4184,8 +4427,8 @@ AND customerId='2016585' order by Name;";
             }
 
             var processedAccounts = new List<SfAccount>();
-            string customerId = "2003603";
-            string Orgnr = "968044923";
+            string customerId = "2014969";
+            //string Orgnr = "968044923";
 
             int index = 0;
             int maxRows = AppConfig.CustomerMaxRows;   // 0 = alle (fra appsettings.json:Kunde.MaxRows)
@@ -4478,7 +4721,7 @@ AND customerId='2016585' order by Name;";
             cmd.Parameters.AddWithValue("@dpid", ((dynamic)account).dpid is null ? DBNull.Value : ((dynamic)account).dpid);
             cmd.Parameters.AddWithValue("@costcenterno", ((dynamic)account).costcenterno is null ? DBNull.Value : ((dynamic)account).costcenterno);
             cmd.Parameters.AddWithValue("@Industry", ((dynamic)account).Industry is null ? DBNull.Value : ((dynamic)account).Industry);
-            cmd.Parameters.AddWithValue("@ownerid", ((dynamic)account).ownerid is null ? DBNull.Value : ((dynamic)account).ownerid);
+            cmd.Parameters.AddWithValue("@Ownerid", ((dynamic)account).Ownerid is null ? DBNull.Value : ((dynamic)account).Ownerid);
 
             try
             {
@@ -4513,6 +4756,10 @@ AND customerId='2016585' order by Name;";
 
         public static string ConvertToInvalidEmail(string Email, string name, string FallbackDomain = "uat-sf.invalid")
         {
+            //Specialare
+            if (Email == "thor.dremailto:thor.drechsler%40bilinord.nochsler@bilinord.no")
+                Email = "thor.drechsler@bilinord.no";
+
 
             // Null/empty handling
             string e = (Email ?? "").Trim();
@@ -4968,10 +5215,10 @@ AND customerId='2016585' order by Name;";
                 // headers.Add("Authorization", sf_token)
 
                 // ---- creditCheck ----
-                var rv = MigrateAccount.ConvertFromJsonSafe2(((dynamic)@record).relatedValuesJson);
+                var rv = MigrateAccount.ConvertFromJsonSafe2(((dynamic)@record).RelatedValuesJson);
                 var creditCheck = default(string);
                 if (rv is not null && rv.Type == JTokenType.Array)
-                {
+                {       
                     var o02 = ((JArray)rv).Children<JObject>().FirstOrDefault(x => x.Value<string>("relationId") == "O02");
 
                     creditCheck = o02?.Value<string>("relatedValue");
@@ -4979,7 +5226,7 @@ AND customerId='2016585' order by Name;";
 
                 // ---- address / contact ----
 
-                var addr = MigrateAccount.ConvertFromJsonSafe(((dynamic)@record).addressJson);
+                var addr = MigrateAccount.ConvertFromJsonSafe(((dynamic)@record).AddressJson);
 
                 JObject visit = addr?["visit"] as JObject;
                 JObject invoice = addr?["invoice"] as JObject;
@@ -5031,7 +5278,7 @@ AND customerId='2016585' order by Name;";
 
                 // ---- record type ----
                 string recordtype;
-                switch (((dynamic)@record).CustomerGroupid)
+                switch (((dynamic)@record).CustomerGroupId)
                 {
                     case var @case when Operators.ConditionalCompareObjectEqual(@case, 11, false):
                     case var case1 when Operators.ConditionalCompareObjectEqual(case1, 40, false):
@@ -5049,9 +5296,9 @@ AND customerId='2016585' order by Name;";
 
                 // ---- credit rating date ----
                 string sfDate = null;
-                if (@record is not null && ((dynamic)@record).creditRatingDate is not null)
+                if (@record is not null && ((dynamic)@record).CreditRatingDate is not null)
                 {
-                    var raw = ((dynamic)@record).creditRatingDate;
+                    var raw = ((dynamic)@record).CreditRatingDate;
                     // DBNull
                     if (object.ReferenceEquals(raw, DBNull.Value))
                     {
@@ -5081,7 +5328,7 @@ AND customerId='2016585' order by Name;";
                     }
                 }
 
-                string butype = MigrateAccount.Get_BusinessCategory(Conversions.ToString(((dynamic)@record).CustomerGroupid)); // "DomesticBusiness"
+                string butype = MigrateAccount.Get_BusinessCategory(Conversions.ToString(((dynamic)@record).CustomerGroupId)); // "DomesticBusiness"
 
                 object customObject;
 
@@ -5092,25 +5339,25 @@ AND customerId='2016585' order by Name;";
                     {
                         attributes = new { @type = "Account" },
                         ((dynamic)@record).Name,
-                        Type = MigrateAccount.Get_BusinessCategory(Conversions.ToString(((dynamic)@record).CustomerGroupid)),
+                        Type = MigrateAccount.Get_BusinessCategory(Conversions.ToString(((dynamic)@record).CustomerGroupId)),
                         RecordTypeId = recordtype,
                         BillingStreet = street,
                         BillingCity = place,
                         BillingPostalCode = pcode,
                         BillingCountryCode = countryCode,
                         Industry = (object)null, // OfficeAndCommercialBuildings
-                        CurrencyIsoCode = ((dynamic)@record).currency,
+                        CurrencyIsoCode = ((dynamic)@record).Currency,
                         OwnerId = ownerid,
-                        CompanyRegistrationNumber__c = ((dynamic)@record).companyRegistrationNumber,
+                        CompanyRegistrationNumber__c = ((dynamic)@record).CompanyRegistrationNumber,
                         CreditRatingDate__c = sfDate,
-                        CreditRating__c = ((dynamic)@record).creditRating,
+                        CreditRating__c = ((dynamic)@record).CreditRating,
                         Email__c = "#EPOST#",
                         CreditCheck__c = Get_BooleanText(creditCheck),
                         IntegrationMessage__c = "Migraded from Fokus and DP",
-                        PaymentCondition__c = ((dynamic)@record).paymentTermsId,
-                        PaymentStatus__c = MigrateAccount.Get_StatusCategory(Conversions.ToString(((dynamic)@record).paymentStatus)),
-                        CustomerID__c = ((dynamic)@record).customerId,
-                        glnNumber__c = ((dynamic)@record).glnNumber
+                        PaymentCondition__c = ((dynamic)@record).PaymentTermsId,
+                        PaymentStatus__c = MigrateAccount.Get_StatusCategory(Conversions.ToString(((dynamic)@record).PaymentStatus)),
+                        CustomerID__c = ((dynamic)@record).CustomerId,
+                        glnNumber__c = ((dynamic)@record).GlnNumber
                     };
                 }
                 else
@@ -5126,29 +5373,29 @@ AND customerId='2016585' order by Name;";
                         attributes = new { @type = "Account" },
                         firstname = firstName,
                         lastname = lastName,
-                        Type = MigrateAccount.Get_BusinessCategory(Conversions.ToString(((dynamic)@record).CustomerGroupid)),
+                        Type = MigrateAccount.Get_BusinessCategory(Conversions.ToString(((dynamic)@record).CustomerGroupId)),
                         RecordTypeId = recordtype,
                         BillingStreet = street,
                         BillingCity = place,
                         BillingPostalCode = pcode,
                         BillingCountryCode = countryCode,
                         Industry = (object)null, // OfficeAndCommercialBuildings
-                        CurrencyIsoCode = ((dynamic)@record).currency,
+                        CurrencyIsoCode = ((dynamic)@record).Currency,
                         OwnerId = ownerid,
-                        CompanyRegistrationNumber__c = ((dynamic)@record).companyRegistrationNumber,
-                        CreditRating__c = ((dynamic)@record).creditRating,
+                        CompanyRegistrationNumber__c = ((dynamic)@record).CompanyRegistrationNumber,
+                        CreditRating__c = ((dynamic)@record).CreditRating,
                         Email__c = "#EPOST#",
                         CreditCheck__c = Get_BooleanText(creditCheck),
                         IntegrationMessage__c = "Migraded from Fokus and DP",
-                        PaymentCondition__c = ((dynamic)@record).paymentTermsId,
-                        PaymentStatus__c = MigrateAccount.Get_StatusCategory(Conversions.ToString(((dynamic)@record).paymentStatus)),
-                        CustomerID__c = ((dynamic)@record).customerId,
-                        glnNumber__c = ((dynamic)@record).glnNumber
+                        PaymentCondition__c = ((dynamic)@record).PaymentTermsId,
+                        PaymentStatus__c = MigrateAccount.Get_StatusCategory(Conversions.ToString(((dynamic)@record).PaymentStatus)),
+                        CustomerID__c = ((dynamic)@record).CustomerId,
+                        glnNumber__c = ((dynamic)@record).GlnNumber
                     };
                 }
 
                 string payload = JsonConvert.SerializeObject(customObject).Replace("#EPOST#", epost);
-                if (Conversions.ToBoolean(Operators.OrObject(Operators.ConditionalCompareObjectEqual(((dynamic)@record).customerId, "2042282", false), Operators.ConditionalCompareObjectEqual(((dynamic)@record).customerId, "2017356", false))))
+                if (Conversions.ToBoolean(Operators.OrObject(Operators.ConditionalCompareObjectEqual(((dynamic)@record).CustomerId, "2042282", false), Operators.ConditionalCompareObjectEqual(((dynamic)@record).CustomerId, "2017356", false))))
                 {
                     Debug.Print(payload);
                     LogHelper.WriteLine(payload);
@@ -5245,15 +5492,15 @@ AND customerId='2016585' order by Name;";
                     return new SfAccount()
                     {
                         Id = id,
-                        Name = Conversions.ToString(((dynamic)@record).name),
-                        CustomerID__c = Conversions.ToString(((dynamic)@record).Customerid),
-                        CompanyRegistrationNumber__c = Conversions.ToString(((dynamic)@record).companyRegistrationNumber),
+                        Name = Conversions.ToString(((dynamic)@record).Name),
+                        CustomerID__c = Conversions.ToString(((dynamic)@record).CustomerId),
+                        CompanyRegistrationNumber__c = Conversions.ToString(((dynamic)@record).CompanyRegistrationNumber),
                         errormsg = Msg,
-                        dp_row_id = Conversions.ToString(((dynamic)@record).nnNumber),
+                        dp_row_id = Conversions.ToString(((dynamic)@record).NnNumber),
                         fk_row_id = fk_rowid,
                         ExternalID__c = null,
                         costcenterno = "",
-                        dpid = Conversions.ToString(((dynamic)@record).id)
+                        dpid = Conversions.ToString(((dynamic)@record).Id)
                     };
                 }
 
@@ -5262,15 +5509,15 @@ AND customerId='2016585' order by Name;";
                     return new SfAccount()
                     {
                         Id = "n/a",
-                        Name = Conversions.ToString(((dynamic)@record).name),
+                        Name = Conversions.ToString(((dynamic)@record).Name),
                         CustomerID__c = Conversions.ToString(((dynamic)@record).CustomerId),
-                        CompanyRegistrationNumber__c = Conversions.ToString(((dynamic)@record).companyRegistrationNumber),
+                        CompanyRegistrationNumber__c = Conversions.ToString(((dynamic)@record).CompanyRegistrationNumber),
                         errormsg = ex.Message,
-                        dp_row_id = Conversions.ToString(((dynamic)@record).nnNumber),
+                        dp_row_id = Conversions.ToString(((dynamic)@record).NnNumber),
                         fk_row_id = fk_rowid,
                         ExternalID__c = null,
                         costcenterno = "",
-                        dpid = Conversions.ToString(((dynamic)@record).id)
+                        dpid = Conversions.ToString(((dynamic)@record).Id)
                     };
                 }
             }

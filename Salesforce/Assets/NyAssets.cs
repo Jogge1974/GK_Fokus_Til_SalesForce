@@ -244,6 +244,16 @@ ORDER BY T19.OWNER_ASSET_NUM,
 
         public static List<OracleSystemAsset> GetAssetLevel1FromOracle(OracleConnection conn, string perAddrID)
         {
+            return GetAssetLevel1FromOracleCore(conn, "T26.PER_ADDR_ID = :perAddrID", "perAddrID", perAddrID, false);
+        }
+
+        public static List<OracleSystemAsset> GetAssetLevel1FromOracleByAgreement(OracleConnection conn, string agreementId)
+        {
+            return GetAssetLevel1FromOracleCore(conn, "T9.DOC_AGREE_ID = :agreementId", "agreementId", agreementId, true);
+        }
+
+        private static List<OracleSystemAsset> GetAssetLevel1FromOracleCore(OracleConnection conn, string filter, string parameterName, string parameterValue, bool distinctResults)
+        {
 
             var results = new List<OracleSystemAsset>();
 
@@ -252,8 +262,8 @@ ORDER BY T19.OWNER_ASSET_NUM,
                 conn.Open();
             }
 
-            string sql = @"
-SELECT /*+ ALL_ROWS */
+            string sql = $@"
+ SELECT /*+ ALL_ROWS */{(distinctResults ? " DISTINCT" : string.Empty)}
        T26.ROW_ID as ASSET_ROW_ID,
        T26.NAME as Betjener,
        T26.OWNER_ASSET_NUM as Systemnr,
@@ -346,7 +356,7 @@ WHERE     T26.PAR_ASSET_ID = T8.ROW_ID(+)
       AND ((T26.PAR_ASSET_ID IS NULL
              AND (T26.STATUS_CD NOT IN ('Liquidated') OR T26.STATUS_CD IS NULL))
              AND (T4.VER_NUM = 1))
-      AND (T26.PER_ADDR_ID = :perAddrID)
+       AND ({filter})
 ORDER BY T22.OWNER_ASSET_NUM,
          T13.NAME,
          T26.PAR_ASSET_ID,
@@ -356,7 +366,7 @@ ORDER BY T22.OWNER_ASSET_NUM,
             {
 
                 cmd.CommandText = sql;
-                cmd.Parameters.Add("perAddrID", OracleDbType.Varchar2).Value = perAddrID;
+                cmd.Parameters.Add(parameterName, OracleDbType.Varchar2).Value = parameterValue;
 
                 using (var reader = cmd.ExecuteReader())
                 {

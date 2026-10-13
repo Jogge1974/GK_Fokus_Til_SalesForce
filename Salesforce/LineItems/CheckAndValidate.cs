@@ -201,17 +201,19 @@ namespace MigrateFokusToSF
             return results;
 
         }
-        public static void CheckUpdateSFLineitems(SqlConnection conn, OracleConnection connection, string sf_token, string dep, string apiurl, string ocpkey)
+        public static void CheckUpdateSFLineitems(SqlConnection conn, OracleConnection connection, string sf_token, string dep, string apiurl, string ocpkey, string speciellAvtale = null)
         {
 
             sf_token = MigrateAccount.GetSalesforceTokenProd();
 
-            var sf_contracts = ContractLineItems.GetAllSfAvtaleRecords(conn, dep);
+            var sf_contracts = ContractLineItems.GetAllSfAvtaleRecords(conn, dep, speciellAvtale: speciellAvtale);
 
             var start = DateTime.UtcNow;
+            var counter = 0;
 
             foreach (var b in sf_contracts)
             {
+                counter++;
 
                 // 🔄 refresh token hver ~60 min
                 if ((DateTime.UtcNow - start).TotalSeconds >= 3590d)
@@ -220,7 +222,7 @@ namespace MigrateFokusToSF
                     start = DateTime.UtcNow;
                 }
 
-                LogHelper.WriteLine($"Contract..................: {b.name}");
+                LogHelper.WriteLine($"{counter}/{sf_contracts.Count()}. Contract..................: {b.name} ({b.avtaleid})");
 
                 var lineitems = ContractLineItems.GetSiebelAgreementItems(b.avtaleid, connection);
 
@@ -244,7 +246,7 @@ namespace MigrateFokusToSF
 
                                 if (assetData is null)
                                 {
-                                    LogHelper.WriteLine($"Asset {lin.ASSET_ID} mangler? ");
+                                    LogHelper.WriteLine($"Asset {lin.ASSET_ID} mangler ({lin.OWNER_ASSET_NUM})? ");
                                     continue;
                                 }
 
@@ -264,7 +266,7 @@ namespace MigrateFokusToSF
 
                                     LogHelper.WriteLine($"no UPDATED SF Record missing: {cost.LN_ROW_ID}");
 
-                                    ContractLineItems.SaveSfContractLineItem(conn, record2[0]);
+                                    //ContractLineItems.SaveSfContractLineItem(conn, record2[0]);
                                 }
                                 else if (svar2.Action != "NOOP")
                                 {
@@ -274,7 +276,7 @@ namespace MigrateFokusToSF
                                     record2[0].locationid = svar2.NewLocationID;
                                     record2[0].assetid = svar2.NewAssetId;
 
-                                    LogHelper.WriteLine($"UPDATED: {cost.LN_ROW_ID}");
+                                    //LogHelper.WriteLine($"UPDATED: {cost.LN_ROW_ID}");
 
                                     ContractLineItems.SaveSfContractLineItem(conn, record2[0]);
                                 }
@@ -284,9 +286,9 @@ namespace MigrateFokusToSF
 
                                     var record3 = ContractLineItems.GetSfContractLineItems(conn, cost.LN_ROW_ID);
 
-                                    LogHelper.WriteLine($"NO CHANGE: {cost.LN_ROW_ID}");
+                                    //LogHelper.WriteLine($"NO CHANGE: {cost.LN_ROW_ID}");
 
-                                    ContractLineItems.SaveSfContractLineItem(conn, record3[0]);
+                                    //ContractLineItems.SaveSfContractLineItem(conn, record3[0]);
 
                                 }
                             }

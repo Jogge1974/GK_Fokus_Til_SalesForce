@@ -1,13 +1,22 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic;
+using MigrateFokusToSF.Domain.Models;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using static MigrateFokusToSF.GetOracleContactData;
+using static MigrateFokusToSF.SalesforceGatewayService;
+using static MigrateFokusToSF.SfContactModule;
 
 namespace MigrateFokusToSF
 {
@@ -82,6 +91,52 @@ namespace MigrateFokusToSF
 
         }
 
+        public static void UppdateraAllaTelefonnummer(string accessToken, string apiUrl, string ocpKey, SqlConnection conn)
+        {
+            string sql = $"SELECT Id, Phone, MobilePhone FROM Contact WHERE (Phone=null or Phone='') and MobilePhone != null and MobilePhone != '' LIMIT 200";
+            List<ContactPhoneUpdate> contacts = GetPhonenumbersWithSql2(sql, accessToken, apiUrl, ocpKey);
+            foreach (var c in contacts)
+            {
+                if (!string.IsNullOrEmpty(c.MobilePhone))
+                {
+                    Dictionary<string, string> data = new Dictionary<string, string>();
+                    data["Phone"] = c.MobilePhone;
+
+                    bool svar = PatchDataToSalesForce("Contact", c.Id, data, accessToken, apiUrl, ocpKey);
+                    if (svar)
+                        LogHelper.WriteLine($"Uppdaterat {c.Id}: Tel: {c.Phone}->{c.MobilePhone}");
+                    else
+                    {
+                        LogHelper.WriteLine($"Fel. Gick inte uppdatera {c.Id}");
+                    }
+                }
+            }
+
+        }
+        public static void UppdateraTelefonnummerForKoststed(string koststed, string accessToken, string apiUrl, string ocpKey, SqlConnection conn)
+        {
+            string sql = $"SELECT Id, Name, CostCenterId__c, Contact.Id, Contact.Phone, Contact.MobilePhone FROM ServiceContract  WHERE ContactId!=null and  CostCenterId__c='{koststed}' and (Contact.Phone=null or Contact.Phone='') LIMIT 200";
+            List<ContactPhoneUpdate> contacts = GetPhonenumbersWithSql(sql, accessToken, apiUrl, ocpKey);
+            foreach (var c in contacts)
+            {
+                if (!string.IsNullOrEmpty(c.MobilePhone))
+                {
+                    Dictionary<string, string> data = new Dictionary<string, string>();
+                    data["Phone"] = c.MobilePhone;
+
+                    bool svar = PatchDataToSalesForce("Contact", c.Id, data, accessToken, apiUrl, ocpKey);
+                    if (svar)
+                        LogHelper.WriteLine($"Uppdaterat {c.Id}: Tel: {c.Phone}->{c.MobilePhone}");
+                    else
+                    {
+                        LogHelper.WriteLine($"Fel. Gick inte uppdatera {c.Id}");
+                    }
+                }
+            }
+
+        }
+
+
         public static void RensaNollorItelefonnummer(string accessToken, string apiUrl, string ocpKey, SqlConnection conn)
         {
             List<ContactPhoneUpdate> contacts = GetPhonenumbersWithZeros(accessToken, apiUrl, ocpKey);
@@ -107,6 +162,80 @@ namespace MigrateFokusToSF
             }
 
         }
+        public static List<ContactPhoneUpdate> GetPhonenumbersWithSql2(string sql, string accessToken, string apiUrl, string ocpKey)
+        {
+            string queryUrl = $"{apiUrl}/salesforce/v1/query/?q={sql}";
+
+            List<ContactPhoneUpdate> contacts = new List<ContactPhoneUpdate>();
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Clear();
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+                client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+
+                var resp = client.GetAsync(queryUrl).GetAwaiter().GetResult();
+                string json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                var doc = JObject.Parse(json);
+
+                LogHelper.WriteLine($"{Convert.ToInt32(doc["totalSize"])} træffar. Om >200 måste vi køra igen.");
+                JArray recs = doc["records"] as JArray;
+
+                if (recs != null && recs.Count > 0)
+                {
+                    foreach (var rec in recs)
+                    {
+                        contacts.Add(new ContactPhoneUpdate
+                        {
+                            Id = rec["Id"]?.ToString(),
+                            Phone = rec["Phone"]?.ToString(),
+                            MobilePhone = rec["MobilePhone"]?.ToString()
+                        });
+                    }
+                }
+            }
+            return contacts;
+        }
+
+
+        public static List<ContactPhoneUpdate> GetPhonenumbersWithSql(string sql, string accessToken, string apiUrl, string ocpKey)
+        {
+            string queryUrl = $"{apiUrl}/salesforce/v1/query/?q={sql}";
+
+            List<ContactPhoneUpdate> contacts = new List<ContactPhoneUpdate>();
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Clear();
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+                client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+
+                var resp = client.GetAsync(queryUrl).GetAwaiter().GetResult();
+                string json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                var doc = JObject.Parse(json);
+
+                LogHelper.WriteLine($"{Convert.ToInt32(doc["totalSize"])} træffar. Om >200 måste vi køra igen.");
+                JArray recs = doc["records"] as JArray;
+
+                if (recs != null && recs.Count > 0)
+                {
+                    foreach (var rec in recs)
+                    {
+                        var contact = JObject.FromObject(rec["Contact"]);
+                        contacts.Add(new ContactPhoneUpdate
+                        {
+                            Id = contact["Id"]?.ToString(),
+                            Phone = contact["Phone"]?.ToString(),
+                            MobilePhone = contact["MobilePhone"]?.ToString()
+                        });
+                    }
+                }
+            }
+            return contacts;
+        }
+
 
         public static List<ContactPhoneUpdate> GetPhonenumbersWithZeros(string accessToken, string apiUrl, string ocpKey)
         {
@@ -164,6 +293,217 @@ namespace MigrateFokusToSF
                 return local.Value;
 
             return null;
+        }
+
+        public static bool IsValidEmail(string email)
+        {
+            if (string.IsNullOrWhiteSpace(email))
+                return false;
+
+            email = email.Trim();
+
+            if (email.Any(char.IsWhiteSpace))
+                return false;
+
+            try
+            {
+                var address = new System.Net.Mail.MailAddress(email);
+                return string.Equals(address.Address, email, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+
+        public static void UppdateraKontakterPaAvtal(string koststed, string accessToken, string apiUrl, string ocpKey, SqlConnection conn, OracleConnection oracleConn, string specielleAvtaler = "")
+        {
+
+            string soql = $"SELECT Id, Name, CostCenterId__c FROM ServiceContract WHERE ContactId=null and CostCenterId__c='{koststed}'";
+            JArray avtalerSalesForce = Utilities.GetDataFromSalesforce(soql, accessToken, ocpKey, apiUrl);
+
+            if (avtalerSalesForce != null)
+            {
+                string avtalsId = string.Join(", ", avtalerSalesForce.Select(a => $"'{a["Id"]?.ToString()}'"));
+                List<JObject> tbl_sf_avtal = Utilities.GetDataFromSqlServer(conn, $"SELECT avtaleid, ContractID FROM tbl_sf_avtale WHERE ContractId in ({avtalsId})");
+                
+                //string oracleAvtalsId = string.Join(", ", $"'{tbl_sf_avtal.Select(a => a["avtaleid"]?.ToString())}'");
+                string oracleAvtalsId = string.Join(", ", tbl_sf_avtal.Select(a => a["avtaleid"]?.ToString()).Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => $"'{id.Replace("'", "''")}'"));
+                if (!string.IsNullOrEmpty(specielleAvtaler))
+                {
+                    oracleAvtalsId = specielleAvtaler;
+                }
+
+                var fokusavtaler = GetOracleContactData.GetAvtalerNOfromOracle(oracleConn, new List<string> { koststed }, speciellAvtale: oracleAvtalsId);
+
+                foreach (var avtal in fokusavtaler)
+                {
+                    if (avtal.billing_id is null)
+                    {
+                        LogHelper.WriteLine($"Avtale: {avtal.AvtaleNavn} - Billing contact saknas. Avtalsid (RowId)={avtal.AVTALEID}");
+                        continue;
+                    }
+
+                    //Finns personen i tbl_sf_contacs?
+                    List<JObject> sf_contacts = Utilities.GetDataFromSqlServer(conn, $"SELECT * FROM tbl_sf_contact WHERE row_id='{avtal.billing_id}'");
+
+                    if (sf_contacts.Count == 0)
+                    {
+                        var oracleContact = MapOracleToContact(avtal, true);
+
+                        if (oracleContact == null)
+                        {
+                            //LogHelper.WriteLine($"Avtale: {avtal.AvtaleNavn} - Billing contact saknas i Oracle. Avtalsid (RowId)={avtal.AVTALEID}. Vi kan inte skapa upp den i Salesforce.");
+                            continue;
+                        }
+
+                        //LogHelper.WriteLine($"Avtale: {avtal.AvtaleNavn} - Kontakt saknas i tbl_sf_contacs. Kontaktens RowId={avtal.billing_id}. Vi førsøker skapa upp den");
+
+                        var mailToUse = apiUrl.Contains("-test") ? MigrateAccount.ConvertToInvalidEmail(oracleContact.Email, oracleContact.FirstName + "." + oracleContact.LastName) : MakeSafeEmail(oracleContact.Email);
+                        if(!IsValidEmail(mailToUse))
+                        {
+                            LogHelper.WriteLine($"Avtale: {avtal.AvtaleNavn} - Billing contact har ogiltig epostadresse. Avtalsid (RowId)={avtal.AVTALEID}. Epost: {mailToUse}. Vi kan ikke skapa upp den i Salesforce.");
+                            continue;
+                        }
+                        var sfContact = GetContact(conn, mailToUse, ocpKey, apiUrl, accessToken);
+
+                        string sfContactId = sfContact?["Id"]?.ToString();
+                        SfContactRow dbRow = null;
+
+                        if (!string.IsNullOrEmpty(sfContactId))
+                        {
+                            dbRow = new SfContactRow()
+                            {
+                                FkRowId = avtal.billing_id,
+                                RowId = avtal.billing_id, // eller c.RowId dersom du har eget felt. Må være stabil sammen med fk_rowid
+                                SfContactId = sfContactId,
+                                FirstName = sfContact?["FirstName"]?.ToString(),
+                                LastName = sfContact?["LastName"]?.ToString(),
+                                SfAccountId = sfContact?["AccountId"]?.ToString(),
+                                Description = sfContact?["Description"]?.ToString(),
+                                Billing = 1,
+                                Contact = null,
+                                OwnerId = null,        // sett hvis du har det i payload
+                                CostCenterNo = null,   // sett hvis du har det i payload
+                                Email = mailToUse,
+                                Phone = sfContact?["Phone"]?.ToString(),
+                                CellPhone = sfContact?["MobilePhone"]?.ToString(),
+                                ErrorMsg = null        // ✅ suksess
+                            };
+                        }
+                        else
+                        {
+                            List<JObject> tbl_sf_avtale = Utilities.GetDataFromSqlServer(conn, $"select AccountId, OwnerId from tbl_sf_avtale where avtaleid = '{avtal.AVTALEID}'");
+                            if (tbl_sf_avtale != null && tbl_sf_avtale.Count == 1)
+                            {
+                                var sf_avtal = tbl_sf_avtale.First();
+
+                                dbRow = new SfContactRow()
+                                {
+                                    FkRowId = avtal.billing_id,
+                                    RowId = avtal.billing_id, // eller c.RowId dersom du har eget felt. Må være stabil sammen med fk_rowid
+                                    FirstName = oracleContact.FirstName,
+                                    LastName = oracleContact.LastName,
+                                    SfAccountId = sf_avtal?["AccountId"]?.ToString(),
+                                    Description = oracleContact.Description,
+                                    Billing = 1,
+                                    Contact = null,
+                                    OwnerId = sf_avtal?["OwnerId"]?.ToString(),        // sett hvis du har det i payload
+                                    CostCenterNo = koststed,   // sett hvis du har det i payload
+                                    Email = mailToUse,
+                                    Phone = oracleContact.Phone,
+                                    CellPhone = oracleContact.CellPhone,
+                                    ErrorMsg = null        // ✅ suksess
+                                };
+
+                                var payload = new
+                                {
+                                    attributes = new { @type = "Contact" },
+                                    AccountId = dbRow.SfAccountId,
+                                    dbRow.FirstName,
+                                    dbRow.LastName,
+                                    dbRow.Phone,
+                                    MobilePhone = dbRow.CellPhone,
+                                    Email = dbRow.Email,
+                                    dbRow.OwnerId,
+                                    dbRow.CurrencyIsoCode,
+                                    dbRow.Description,
+                                    Type__c = "External"
+                                };
+
+                                string json = JsonConvert.SerializeObject(payload);
+                                SfResult res = PostToSalesforce(conn, json, dbRow, ocpKey, apiUrl, accessToken);
+                                if (!string.IsNullOrWhiteSpace(res?.SfId))
+                                {
+                                    dbRow.SfContactId = res.SfId;
+                                    sfContactId = res.SfId;
+                                }
+                            }
+                        }
+                        SaveSfContact(conn, dbRow);
+
+                        var Role = new SfContactRole();
+                        Role.Role = "Billing";
+                        Role.SfContactId = sfContactId;
+                        Role.SfAccountId = dbRow.SfAccountId;
+                        Role.RowId = dbRow.RowId;
+                        SaveContactRole(conn, Role);
+
+                        if (!string.IsNullOrEmpty(sfContactId) && !string.IsNullOrEmpty(dbRow.SfAccountId))
+                        {
+                            var roles = new List<string>() { "Invoice Contact" };
+                            var result = ContactRela.UpsertSfAccountContactRelationRolesAsync(accessToken: accessToken, baseUrl: apiUrl, accountId: sfContact?["AccountId"]?.ToString(), contactId: sfContactId, ocpkey: ocpKey, roles: roles, failIfMultiple: true, clearIfEmpty: false, ocpApimSubscriptionKey: ocpKey);
+
+                            //LogHelper.WriteLine(result.Action);
+                            //LogHelper.WriteLine(result.Id);
+                            SaveSfContact(conn, dbRow);
+                        }
+
+                        // Nu vill jag ju Patcha ContactId till SalesForce-ServiceContractet
+                        Dictionary<string, string> data = new Dictionary<string, string>();
+                        data["ContactId"] = sfContactId;
+                        string contractId = tbl_sf_avtal
+                            .Where(x => string.Equals(
+                                x["avtaleid"]?.ToString()?.Trim(),
+                                avtal.AVTALEID?.Trim(),
+                                StringComparison.OrdinalIgnoreCase))
+                            .Select(a => a["ContractID"]?.ToString()?.Trim())
+                            .FirstOrDefault();
+
+                        bool svar = PatchDataToSalesForce("ServiceContract", contractId, data, accessToken, apiUrl, ocpKey);
+                        if (svar)
+                            LogHelper.WriteLine($"Uppdaterat {contractId} {avtal.AvtaleNavn} med ny kontakt; {oracleContact.FirstName} {oracleContact.LastName}");
+                        else
+                        {
+                            LogHelper.WriteLine($"Fel. Gick inte uppdatera {contractId}");
+                        }
+                    }
+                    else
+                    {
+                        //LogHelper.WriteLine($"Avtale: {avtal.AvtaleNavn} - Kontakt finns redan i tbl_sf_contacs. Vi behøver inte skapa upp den utan bara uppdatera kontaktuppgiften i SalesForce.");
+                        // Nu vill jag ju Patcha ContactId till SalesForce-ServiceContractet
+                        Dictionary<string, string> data = new Dictionary<string, string>();
+                        data["ContactId"] = sf_contacts.First()["sf_contactid"].ToString();
+                        string contractId = tbl_sf_avtal
+                            .Where(x => string.Equals(
+                                x["avtaleid"]?.ToString()?.Trim(),
+                                avtal.AVTALEID?.Trim(),
+                                StringComparison.OrdinalIgnoreCase))
+                            .Select(a => a["ContractID"]?.ToString()?.Trim())
+                            .FirstOrDefault();
+
+                        bool svar = PatchDataToSalesForce("ServiceContract", contractId, data, accessToken, apiUrl, ocpKey);
+                        if (svar)
+                            LogHelper.WriteLine($"Uppdaterat {contractId} {avtal.AvtaleNavn} med ny kontakt: {sf_contacts.First()["firstname"]} {sf_contacts.First()["lastname"]}");
+                        else
+                        {
+                            LogHelper.WriteLine($"Fel. Gick inte uppdatera {contractId}");
+                        }
+                    }
+                }
+            }
+
         }
 
         private static bool PatchDataToSalesForce(string table, string id, Dictionary<string, string> body, string token, string apiUrl, string ocpKey)

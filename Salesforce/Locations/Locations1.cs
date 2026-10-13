@@ -295,7 +295,6 @@ namespace MigrateFokusToSF
         }
         public static List<ByggDto> GetByggNOfromOracleByDep(OracleConnection connection, Domain.Models.AvtaleRow rad)
         {
-
             var result = new List<ByggDto>();
 
             using (var cmd = connection.CreateCommand())
@@ -428,7 +427,7 @@ namespace MigrateFokusToSF
          ) b
          where b.BYGG_PER_ADDR_ID(+) = a.BYGG_ROW_ID
           and a.byggrow  like '" + rad.BYGGID + @"'
-         order by a.ByggAddr,a.ByggCity";
+          order by a.ByggAddr,a.ByggCity";
 
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -464,8 +463,173 @@ namespace MigrateFokusToSF
             }
 
             return result;
-
         }
+
+        public static List<ByggDto> GetByggNOfromOracleByAvtale(OracleConnection connection, Domain.Models.AvtaleRow rad)
+        {
+            var result = new List<ByggDto>();
+            string agreementId = rad.AVTALEID;
+
+            using (var cmd = connection.CreateCommand())
+            {
+
+                cmd.CommandText = @"WITH agreement_buildings AS
+                                    (
+                                        SELECT asset.PER_ADDR_ID AS building_id
+                                        FROM SIEBEL.S_AGREE_ITEM agreement_item
+                                        JOIN SIEBEL.S_ASSET asset
+                                            ON asset.ROW_ID = agreement_item.ASSET_ID
+                                        WHERE agreement_item.DOC_AGREE_ID = '" + agreementId + @"'
+
+                                        UNION
+
+                                        SELECT covered_asset.PER_ADDR_ID
+                                        FROM SIEBEL.S_AGREE_ITEM agreement_item
+                                        JOIN SIEBEL.S_AGREE_ITM_REL relation
+                                            ON relation.ROW_ID = agreement_item.CVRD_ASSET_ID
+                                        JOIN SIEBEL.S_ASSET covered_asset
+                                            ON covered_asset.ROW_ID = relation.ASSET_ID
+                                        WHERE agreement_item.DOC_AGREE_ID = '" + agreementId + @"'
+                                    ),
+
+                                    building_ids AS
+                                    (
+                                        SELECT address.ROW_ID AS building_id
+                                        FROM SIEBEL.S_ADDR_PER address
+                                        LEFT JOIN agreement_buildings agreement_building
+                                            ON agreement_building.building_id = address.ROW_ID
+                                        WHERE address.PREMISE_FLG = 'Y'
+                                          AND address.X_GK_INACTIVE_FLG <> 'Y'
+                                          AND agreement_building.building_id IS NOT NULL
+                                    ),
+
+                                    system_counts AS
+                                    (
+                                        SELECT
+                                            asset.PER_ADDR_ID AS building_id,
+                                            COUNT(*)          AS AntallSystem,
+                                            MAX(asset.CREATED) AS CreateSystem
+                                        FROM SIEBEL.S_ASSET asset
+                                        JOIN building_ids building
+                                            ON building.building_id = asset.PER_ADDR_ID
+                                        WHERE asset.PAR_ASSET_ID IS NULL
+                                          AND (
+                                                asset.STATUS_CD <> 'Liquidated'
+                                                OR asset.STATUS_CD IS NULL
+                                              )
+                                          AND EXISTS
+                                          (
+                                              SELECT 1
+                                              FROM SIEBEL.S_PROD_INT product
+                                              JOIN SIEBEL.S_VOD vod
+                                                  ON vod.OBJECT_NUM = product.CFG_MODEL_ID
+                                              JOIN SIEBEL.S_VOD_VER vod_version
+                                                  ON vod_version.VOD_ID = vod.ROW_ID
+                                              WHERE product.ROW_ID = asset.PROD_ID
+                                                AND vod_version.VER_NUM = 1
+                                          )
+                                        GROUP BY asset.PER_ADDR_ID
+                                    )
+
+                                    SELECT
+                                        address.ROW_ID             AS BYGG_ROW_ID,
+                                        address.ADDR               AS byggaddr,
+                                        address.CITY               AS byggcity,
+                                        address.ZIPCODE            AS byggzipcode,
+                                        address.COUNTRY            AS byggcountry,
+
+                                        address_ext.SQR_FEET       AS ByggAreal,
+                                        address_ext.PREMISE_TYPE_CD AS byggkategori,
+
+                                        address.GEOCD_VALID_FLG    AS bygggeo,
+
+                                        department.NAME            AS byggkontakt_depname,
+                                        department.DEPT_NUM        AS byggkontakt_depno,
+                                        owner_contact.LOGIN        AS byggkontakt,
+
+                                        address_ext.PROVINCE       AS bygggnr,
+                                        address_ext.THOROUGHFARE   AS byggbnr,
+
+                                        address.DESCRIPTOR         AS notater,
+
+                                        account.ROW_ID             AS FP_ROW_ID,
+                                        account.OU_NUM_1           AS FP_Reskontro,
+                                        account.X_AX_INTEGRATION_ID,
+
+                                        address.LAST_UPD,
+                                        address.CREATED,
+                                        address.LAST_UPD_BY,
+
+                                        address.LATITUDE,
+                                        address.LONGITUDE,
+                                        address.X_GK_ADDR_ALIAS    AS ByggAlias,
+
+                                        systems.AntallSystem,
+                                        systems.CreateSystem
+
+                                    FROM building_ids building
+
+                                    JOIN SIEBEL.S_ADDR_PER address
+                                        ON address.ROW_ID = building.building_id
+
+                                    LEFT JOIN SIEBEL.S_ADDR_PER_CUTX address_ext
+                                        ON address_ext.PAR_ROW_ID = address.ROW_ID
+
+                                    LEFT JOIN SIEBEL.S_ORG_EXT account
+                                        ON account.ROW_ID = address.BILLACCT_ID
+
+                                    LEFT JOIN SIEBEL.S_CONTACT owner_contact
+                                        ON owner_contact.ROW_ID = address.X_OWNER_PER_ID
+
+                                    LEFT JOIN SIEBEL.S_POSTN position
+                                        ON position.ROW_ID = owner_contact.PR_HELD_POSTN_ID
+
+                                    LEFT JOIN SIEBEL.S_ORG_EXT department
+                                        ON department.ROW_ID = position.OU_ID
+
+                                    LEFT JOIN system_counts systems
+                                        ON systems.building_id = address.ROW_ID
+
+                                    ORDER BY
+                                        address.ADDR,
+                                        address.CITY";
+
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+                    {
+
+                        int antallOrdinal = reader.GetOrdinal("AntallSystem");
+
+                        var bygg = new ByggDto()
+                        {
+                            ByggAddr = DbString(reader, "byggaddr"),
+                            ByggCity = DbString(reader, "byggcity"),
+                            ByggZipcode = DbString(reader, "byggzipcode"),
+                            ByggCountry = DbString(reader, "byggcountry"),
+                            ByggCountryCode = GetByggCountryCode(DbString(reader, "byggcountry")),
+                            ByggKategori = DbString(reader, "byggkategori"),
+                            ByggRowId = DbString(reader, "BYGG_ROW_ID"),
+                            FP_RowId = DbString(reader, "FP_ROW_ID"),
+                            FP_Reskontro = DbString(reader, "FP_Reskontro"),
+                            Latitude = DbNullableDecimal(reader, "LATITUDE"),
+                            Longitude = DbNullableDecimal(reader, "LONGITUDE"),
+                            AntallSystem = DbNullableInt(reader, antallOrdinal),
+                            CreateSystem = DbNullableDate(reader, "CreateSystem")
+                        };
+
+
+                        result.Add(bygg);
+
+                    }
+
+                }
+            }
+
+            return result;
+        }
+
         public static List<ByggDto> GetByggNOfromOracleById(OracleConnection connection, string byggID)
         {
 
@@ -849,11 +1013,9 @@ namespace MigrateFokusToSF
          AND (    (    T26.PAR_ASSET_ID IS NULL
                    AND (T26.STATUS_CD NOT IN ( 'Liqudated') OR T26.STATUS_CD IS NULL))
               AND (T4.VER_NUM = 1))
-         --AND (T26.PER_ADDR_ID = '1-83XPWM')
          group by T26.PER_ADDR_ID
          ) b
          where b.BYGG_PER_ADDR_ID = a.BYGG_ROW_ID
-           --and a.byggAddr like 'Lønningshaugen 5%'
          order by a.ByggAddr,a.ByggCity";
 
                 using (var reader = cmd.ExecuteReader())
@@ -1353,7 +1515,7 @@ namespace MigrateFokusToSF
             }
             else
             {
-                byggliste = GetByggNOfromOracleByDep(oracleConn, rad);
+                byggliste = GetByggNOfromOracleByAvtale(oracleConn, rad);
             }
             // Dim byggListe = GetByggNOfromOracle(oracleConn)
 

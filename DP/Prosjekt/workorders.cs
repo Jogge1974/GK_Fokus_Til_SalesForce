@@ -114,6 +114,12 @@ namespace MigrateFokusToSF
 
             string proArr = null; // "21009018" '"'21009275','21009295','21009357','21009435', '21009749'"
             var Prosjekter = LocalProjects.GetSfProjectsByDep(conn, dep, proArr);
+
+            if (Prosjekter.Count == 0)
+            {
+                LogHelper.WriteLine($"Inga projekt finns før koststed: {dep}");
+            }
+
             string ServiceTerritoryId = AppConfig.ServiceTerritoryId(dep, env);
             string ImpType = "";
             foreach (var pro in Prosjekter)
@@ -637,6 +643,11 @@ namespace MigrateFokusToSF
             string ServiceTerritoryId = AppConfig.ServiceTerritoryId(dep, env);
             string Prosjektnr = null; // "21009018" 
             var prosjekter = LocalProjects.GetSfProjectsByDep(conn, dep, Prosjektnr);
+
+            if (prosjekter.Count == 0)
+            {
+                LogHelper.WriteLine($"Inga projekt finns før koststed: {dep}");
+            }
 
             foreach (var pro in prosjekter)
             {
@@ -1300,6 +1311,11 @@ ORDER BY p.projectId;";
             string proArr = null; // "'21009275','21009295','21009357','21009435', '21009749'" "21009018" 
             var projects = GetProjectsWithWorkOrders(conn, costCenterId, proArr);
 
+            if(projects.Count == 0)
+            {
+                LogHelper.WriteLine($"Inga projekt finns før koststed: {costCenterId}");
+            }
+
             res.Attempted = projects.Count;
 
             using (var http = new HttpClient())
@@ -1326,9 +1342,14 @@ ORDER BY p.projectId;";
                         {
                             string AccountId = GetAccountIdByCustomerId(conn, p.CustomerInfoId);
                             var upn = GetUsers.GetDpUser(p.ProjectManagerEmployeeNr, conn);
-                            string username = null;
+                            string username = "";
 
-                            if (!string.IsNullOrWhiteSpace(upn.UserPrincipalName))
+                            if(upn is null)
+                            {
+                                LogHelper.WriteLine($"⚠️ Projekt {p.ParentProjectId}. Projektmanagern saknas: {p.ProjectManagerEmployeeNr}");
+                            }
+
+                            if (upn != null && !string.IsNullOrWhiteSpace(upn.UserPrincipalName))
                             {
                                 int atIndex = upn.UserPrincipalName.IndexOf('@');
                                 if (atIndex > 0)
@@ -1946,7 +1967,7 @@ WHEN NOT MATCHED THEN INSERT (
                 OwnerNewID = Ownerid;
             }
             string Standard = "";
-            if (Strings.LCase(contract.Standard) == "std")
+            if (Strings.LCase(contract.Standard) == "std" || Strings.LCase(contract.Standard) == "nu06")
             {
                 Standard = null;
             }
