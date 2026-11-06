@@ -16,7 +16,7 @@ namespace MigrateFokusToSF
     /// Synkroniser WorkOrders og LineItems fra Salesforce som ble opprettet uten å lagre dem lokalt.
     /// Mapper via Unit4MigratedID__c → projectId fra DP, og ExternalID__c → WorkOrder LineItem ID.
     /// </summary>
-        public static void FixMissingSalesforceLineItems(SqlConnection conn, string ocpKey, string apiurl, string sfToken, string costCenterId = "")
+        public static void FixMissingSalesforceLineItems(SqlConnection conn, string ocpKey, string apiurl, string sfToken, string specielleProsjekt, string costCenterId = "")
         {
             try
             {

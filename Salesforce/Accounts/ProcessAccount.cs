@@ -469,7 +469,7 @@ namespace MigrateFokusToSF
                 bool accEndret = !string.Equals((beforeOwner ?? "").Trim(), (account.Ownerid ?? "").Trim(), StringComparison.Ordinal) || !string.Equals((beforeExtId ?? "").Trim(), (account.ExternalID__c ?? "").Trim(), StringComparison.Ordinal) || !string.Equals((beforeIndustry ?? "").Trim(), (account.Industry ?? "").Trim(), StringComparison.Ordinal) || !string.Equals((beforeDpid ?? "").Trim(), (account.dpid ?? "").Trim(), StringComparison.Ordinal);
                 try
                 {
-                    if (accEndret)
+                    //if (accEndret)
                         MigrateAccount.Save_SFAccount2(account, conn);
                     t.Lap("PSC-8-Save_SFAccount2");
                     // GetSFAccountByCustomerIDv3()

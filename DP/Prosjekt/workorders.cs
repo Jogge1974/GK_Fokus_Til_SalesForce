@@ -1,16 +1,18 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualBasic;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.Intrinsics.Arm;
 using System.Text;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic;
 using static MigrateFokusToSF.Locations1;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace MigrateFokusToSF
 {
@@ -109,11 +111,10 @@ namespace MigrateFokusToSF
     static class workorders
     {
 
-        public static void UpdateProjectData(SqlConnection conn, string accessToken, string apiUrl, string ocpKey, string dep, string env, OracleConnection oracleconnection)
+        public static void UpdateProjectData(SqlConnection conn, string accessToken, string apiUrl, string ocpKey, string dep, string env, OracleConnection oracleconnection, string specielleProsjekt)
         {
 
-            string proArr = null; // "21009018" '"'21009275','21009295','21009357','21009435', '21009749'"
-            var Prosjekter = LocalProjects.GetSfProjectsByDep(conn, dep, proArr);
+            var Prosjekter = LocalProjects.GetSfProjectsByDep(conn, dep, specielleProsjekt);
 
             if (Prosjekter.Count == 0)
             {
@@ -131,16 +132,17 @@ namespace MigrateFokusToSF
                             ImpType = "Total Enterprise";
                             break;
                         }
-                    case "102":
-                        {
-                            ImpType = "";
-                            break;
-                        }
+                    //case "102":
+                    //    {
+                    //        ImpType = "Entreprise flerfaglig";
+                    //        break;
+                    //    }
                     case "103":
                         {
                             ImpType = "Execution Enterprise";
                             break;
                         }
+                    case "102":
                     case "104":
                         {
                             ImpType = "Collaborative Enterprise";
@@ -170,8 +172,8 @@ namespace MigrateFokusToSF
                             WorkUpdate.ServiceTerritoryId = ServiceTerritoryId;
                             WorkUpdate.ImplementationModel__c = ImpType;
                             WorkUpdate.StartDate = ToSalesforceDateTime(pro.DateFrom);
-                            bool svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
-                            LogHelper.WriteLine(pro.Name + " - Update " + svar);
+                            string svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
+                        LogHelper.WriteLine($"{pro.Name} - {svar}");
                         }
                         else
                         {
@@ -180,8 +182,8 @@ namespace MigrateFokusToSF
                             WorkUpdate.ServiceTerritoryId = ServiceTerritoryId;
                             WorkUpdate.ImplementationModel__c = ImpType;
                             WorkUpdate.StartDate = ToSalesforceDateTime(pro.DateFrom);
-                            bool svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
-                            LogHelper.WriteLine(pro.Name + " - No Bygg, Update " + svar);
+                            string svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
+                        LogHelper.WriteLine($"{pro.Name} - {svar}");
                         }
                     }
                     else
@@ -191,8 +193,8 @@ namespace MigrateFokusToSF
                         WorkUpdate.ServiceTerritoryId = ServiceTerritoryId;
                         WorkUpdate.ImplementationModel__c = ImpType;
                         WorkUpdate.StartDate = ToSalesforceDateTime(pro.DateFrom);
-                        bool svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
-                        LogHelper.WriteLine(pro.Name + " - Update " + svar);
+                        string svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
+                        LogHelper.WriteLine($"{pro.Name} - {svar}");
                     }
                 }
                 else
@@ -202,12 +204,47 @@ namespace MigrateFokusToSF
                     WorkUpdate.ServiceTerritoryId = ServiceTerritoryId;
                     WorkUpdate.ImplementationModel__c = ImpType;
                     WorkUpdate.StartDate = ToSalesforceDateTime(pro.DateFrom);
-                    bool svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
-                    LogHelper.WriteLine(pro.Name + " - Update " + svar);
+                    string svar = EnsureWorkOrderValues(accessToken, apiUrl, ocpKey, WorkUpdate);
+                        LogHelper.WriteLine($"{pro.Name} - {svar}");
                 }
 
             }
 
+        }
+
+        public static string GetLocationIdForBygg(SqlConnection conn, OracleConnection oracleConnection, string sfToken, string ocpkey, string apiurl, ProjectWithWorkOrders p)
+        {
+            var Bygg = GetOracleProjectBuildByRowId(p.ProjectId, oracleConnection);
+            if (Bygg != null)
+            {
+                var Bygget = GetByggRecord(conn, Bygg.RowId);
+                if (Bygget == null)
+                {
+                    var accounts = localAccount.GetAccountsByIdPrefix(conn, "001");
+                    var accountLookup = accounts.Where(a => !string.IsNullOrEmpty(a.CustomerID__c)).ToDictionary(a => a.CustomerID__c);
+                    var createBygg = GetByggNOfromOracleById(oracleConnection, Bygg.RowId);
+                    localAccount.SfAccountLocal account = null;
+                    if (createBygg.Count > 0 && accountLookup.ContainsKey(p.CustomerInfoId))
+                    {
+                        account = accountLookup[p.CustomerInfoId];
+                        UpdateSfByggAsync2(conn, createBygg[0], account, sfToken, ocpkey, apiurl);
+                        Bygget = GetByggRecord(conn, Bygg.RowId);
+                        return Bygget.ByggSfId;
+                    }
+                    else
+                    {
+                        return null;
+                    }
+                }
+                else
+                {
+                    return Bygget.ByggSfId;
+                }
+            }
+            else
+            {
+                return null;
+            }
         }
 
         public class WorkOrderLineItemUpdate
@@ -223,7 +260,7 @@ namespace MigrateFokusToSF
 
         }
 
-        public static bool EnsureWorkOrderValues(string accessToken, string apiUrl, string ocpKey, WorkOrderUpdate @record)
+        public static string EnsureWorkOrderValues(string accessToken, string apiUrl, string ocpKey, WorkOrderUpdate @record)
         {
 
             string soql = $"SELECT Id,ServiceTerritoryId,LocationId,ImplementationModel__c,StartDate FROM WorkOrder WHERE Id='{@record.Id}'";
@@ -249,7 +286,7 @@ namespace MigrateFokusToSF
 
                 if (doc["records"].Count() == 0)
                 {
-                    return false;
+                    return " - Hittar inte projektet/WorkOrdern i Salesforce";
                 }
 
                 var rec = doc["records"][0];
@@ -309,7 +346,7 @@ namespace MigrateFokusToSF
 
             if (!hasChanges)
             {
-                return true;
+                return " - Inga ändringar har indetifierats. Ingen uppdatering.";
             }
 
 
@@ -338,7 +375,10 @@ namespace MigrateFokusToSF
                 var resp = client.PostAsync(apiUrl + "/salesforce/v1/composite", new StringContent(payload, Encoding.UTF8, "application/json")).GetAwaiter().GetResult();
                 string responseText = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
 
-                return resp.IsSuccessStatusCode;
+                if (resp.IsSuccessStatusCode)
+                    return " - Uppdaterad med nya värden.";
+
+                return $" - Något gick fel vid uppdatering till Salesforce. {responseText}";
 
             }
 
@@ -638,11 +678,10 @@ namespace MigrateFokusToSF
             return null;
 
         }
-        public static void UpdateWorkOrderLineItems(SqlConnection conn, string accessToken, string apiUrl, string ocpKey, string dep, string env, OracleConnection oracleconnection)
+        public static void UpdateWorkOrderLineItems(SqlConnection conn, string accessToken, string apiUrl, string ocpKey, string dep, string env, OracleConnection oracleconnection, string specielleProsjekt)
         {
             string ServiceTerritoryId = AppConfig.ServiceTerritoryId(dep, env);
-            string Prosjektnr = null; // "21009018" 
-            var prosjekter = LocalProjects.GetSfProjectsByDep(conn, dep, Prosjektnr);
+            var prosjekter = LocalProjects.GetSfProjectsAndWorkordersByDep(conn, dep, specielleProsjekt);
 
             if (prosjekter.Count == 0)
             {
@@ -651,9 +690,7 @@ namespace MigrateFokusToSF
 
             foreach (var pro in prosjekter)
             {
-
-                // 🔹 hent linjer fra Oracle (du må ha denne)
-                var lineItems = deleteWO.GetWorkOrdersByCostCenter(conn, dep, pro.ProjectId);
+                var lineItems = pro.WorkOrders;
 
                 if (lineItems is null || lineItems.Count == 0)
                 {
@@ -681,7 +718,7 @@ namespace MigrateFokusToSF
                         TotalFixed = (double)GetTotalFromJson(Contract.Contract);
 
                     }
-                    string AOBuilding = GetBuildingId(line.building);
+                    string AOBuilding = GetBuildingId(line.Building);
                     if (AOBuilding is not null)
                     {
                         if (Strings.InStr(AOBuilding, "131Sh") > 0)
@@ -708,7 +745,7 @@ namespace MigrateFokusToSF
                     using (var http = new HttpClient())
                     {
                         // 🔹 hvis finnes fra før → sett Id (update), ellers insert
-                        var existing = GetExistingLineItemsID(http, apiUrl, accessToken, line.workorderid, ocpKey);
+                        var existing = GetExistingLineItemsID(http, apiUrl, accessToken, line.WorkorderId, ocpKey);
                         if (existing is not null && existing.Count > 0)
                         {
                             update.Id = existing[0];
@@ -876,7 +913,6 @@ ORDER BY T28.PROJ_NUM
 
                 if (reader.Read())
                 {
-
                     var result = new OracleProjectBuild()
                     {
                         City = ReferenceEquals(reader["CITY"], DBNull.Value) ? null : reader["CITY"].ToString(),
@@ -888,7 +924,6 @@ ORDER BY T28.PROJ_NUM
 
                     reader.Close();
                     return result;
-
                 }
 
                 reader.Close();
@@ -1010,7 +1045,7 @@ ORDER BY T28.PROJ_NUM
         private static Avtale.DpProject GetDpProjectByProjectId(SqlConnection conn, string projectId, string companyId)
         {
 
-            string sql = @"SELECT TOP (1) * FROM tbl_dp_projects
+            string sql = @"SELECT TOP (1) * FROM tbl_dp_projects /* tbl_dp_projects_costcenter */ 
          WHERE projectId = @projectId
          AND companyId = @companyId";
 
@@ -1059,15 +1094,12 @@ ORDER BY T28.PROJ_NUM
         }
 
 
-        public static List<ProjectWithWorkOrders> GetProjectsWithWorkOrders(SqlConnection conn, string costCenterId, string proArr)
+        public static List<ProjectWithWorkOrders> GetProjectsWithWorkOrders(SqlConnection conn, string costCenterId, string specielleProsjekt)
         {
+            string filter = string.IsNullOrWhiteSpace(specielleProsjekt) ? "" : $" AND p.projectId IN ({specielleProsjekt})";
+            string costCenterFilter = string.IsNullOrWhiteSpace(costCenterId) ? "" : $" AND p.costCentreId = '{costCenterId}'";
 
-            string sql = "";
-
-            if (proArr is null)
-            {
-
-                sql = @"SELECT
+            string sql = $@"SELECT
   p.projectId                  AS p_projectId,
   p.name                       AS p_name,
   p.type                       AS p_type,
@@ -1116,86 +1148,22 @@ ORDER BY T28.PROJ_NUM
   w.row_hash                   AS w_row_hash,
   w.customerId                 AS w_customerId
 
-FROM tbl_dp_projects_CostCenter p
-LEFT JOIN tbl_dP_Workorders_CostCenter w
+FROM tbl_dp_projects /* tbl_dp_projects_costcenter */  p
+LEFT JOIN tbl_dP_Workorders /* tbl_dP_Workorders_CostCenter */  w
 
   ON w.projectId = p.projectId
 
 WHERE p.type = 'EN'
   AND p.status = 'N'
-  AND p.costCentreId = @costCentreId
+  {costCenterFilter}
   AND p.projectId NOT LIKE '5000%'
+  {filter}
 ORDER BY p.projectId;";
-            }
-            else
-            {
-                sql = @"SELECT
-  p.projectId                  AS p_projectId,
-  p.name                       AS p_name,
-  p.type                       AS p_type,
-  p.parentProjectId            AS p_parentProjectId,
-  p.costCentreId               AS p_costCentreId,
-  p.category1Id                AS p_category1Id,
-  p.productType                AS p_productType,
-  p.companyId                  AS p_companyId,
-  p.projectManagerEmployeeNr   AS p_projectManagerEmployeeNr,
-  p.sellerId                   AS p_sellerId,
-  p.projectDuration_createdAt  AS p_projectDuration_createdAt,
-  p.dateFrom                   AS p_dateFrom,
-  p.dateTo                     AS p_dateTo,
-  p.completedDate              AS p_completedDate,
-  p.customerInfoId             AS p_customerInfoId,
-  p.customerReference          AS p_customerReference,
-  p.status                     AS p_status,
-  p.buildingId                 AS p_buildingId,
-  p.contract                   AS p_contract,
-  p.id                         as p_dpid,
-  ''                           as p_sfNr,
-
-  w.id                         AS w_id,
-  w.projectId                  AS w_projectId,
-  w.workorderName              AS w_workorderName,
-  w.workorderId                AS w_workorderId,
-  w.status                     AS w_status,
-  w.salesforceStatus           AS w_salesforceStatus,
-  w.costCenter                 AS w_costCenter,
-  w.companyId                  AS w_companyId,
-  w.productType                AS w_productType,
-  w.projectType                AS w_projectType,
-  w.projectManagerId           AS w_projectManagerId,
-  w.building                   AS w_building,
-  w.category1                  AS w_category1,
-  w.contactpoints              AS w_contactpoints,
-  w.createdAtUtc               AS w_createdAtUtc,
-  w.createdBy                  AS w_createdBy,
-  w.customerInformation        AS w_customerInformation,
-  w.dates                      AS w_dates,
-  w.eTag                       AS w_eTag,
-  w.sva                        AS w_sva,
-  w.timesheetCompletionDate    AS w_timesheetCompletionDate,
-  w.updatedAtUtc               AS w_updatedAtUtc,
-  w.updatedBy                  AS w_updatedBy,
-  w.row_hash                   AS w_row_hash,
-  w.customerId                 AS w_customerId
-
-FROM tbl_dp_projects_CostCenter p
-LEFT JOIN tbl_dP_Workorders_CostCenter w
-  ON w.projectId = p.projectId
-
-WHERE p.type = 'EN'
-  AND p.status = 'N'
-  AND p.projectId = @costCentreId
-  AND p.projectId NOT LIKE '5000%'
-ORDER BY p.projectId;";
-                costCenterId = proArr.ToString();
-            }
 
             var dict = new Dictionary<string, ProjectWithWorkOrders>();
 
             using (var cmd = new SqlCommand(sql, conn))
             {
-                cmd.Parameters.AddWithValue("@costCentreId", string.IsNullOrEmpty(costCenterId) ? global::System.DBNull.Value : costCenterId);
-
                 using (var r = cmd.ExecuteReader())
                 {
                     while (r.Read())
@@ -1303,15 +1271,14 @@ ORDER BY p.projectId;";
             return null;
 
         }
-        public async static Task<SyncResult> SyncProjectsToSalesforce(SqlConnection conn, string costCenterId, string ocpKey, string apiurl, string bearerToken, string cc, string env)
+        public async static Task<SyncResult> SyncProjectsToSalesforce(SqlConnection conn, string costCenterId, string ocpKey, string apiurl, string bearerToken, string cc, string env, string specielleProsjekt)
         {
 
             var res = new SyncResult();
 
-            string proArr = null; // "'21009275','21009295','21009357','21009435', '21009749'" "21009018" 
-            var projects = GetProjectsWithWorkOrders(conn, costCenterId, proArr);
+            var projects = GetProjectsWithWorkOrders(conn, costCenterId, specielleProsjekt);
 
-            if(projects.Count == 0)
+            if (projects.Count == 0)
             {
                 LogHelper.WriteLine($"Inga projekt finns før koststed: {costCenterId}");
             }
@@ -1344,7 +1311,7 @@ ORDER BY p.projectId;";
                             var upn = GetUsers.GetDpUser(p.ProjectManagerEmployeeNr, conn);
                             string username = "";
 
-                            if(upn is null)
+                            if (upn is null)
                             {
                                 LogHelper.WriteLine($"⚠️ Projekt {p.ParentProjectId}. Projektmanagern saknas: {p.ProjectManagerEmployeeNr}");
                             }
@@ -1396,7 +1363,7 @@ ORDER BY p.projectId;";
                             }
                         }
                         // Verfi
-                        if (string.IsNullOrEmpty(repoProject) == false)
+                        if (!string.IsNullOrEmpty(repoProject))
                         {
 
 
@@ -1410,6 +1377,165 @@ ORDER BY p.projectId;";
                             if (missing.Count > 0)
                             {
                                 CreateMissingLineItems(http, $"{apiurl}/salesforce/v1/", bearerToken, conn, p, repoProject, ocpKey, missing, cc);
+                            }
+                        }
+                    }
+
+                    catch (Exception ex)
+                    {
+                        res.Failed += 1;
+                        res.Errors.Add($"Project {p.ProjectId}: {ex.Message}");
+
+                        // log failure i SF-tabell også
+                        p.ErrorMsg = ex.Message;
+                        using (var tx = conn.BeginTransaction())
+                        {
+                            SaveSfProject(conn, tx, p);
+                            foreach (var wo in p.WorkOrders)
+                            {
+                                wo.ErrorMsg = wo.ErrorMsg; // behold evt.
+                                SaveSfWorkOrder(conn, tx, wo);
+                            }
+                            tx.Commit();
+                        }
+                    }
+
+                }
+
+            }
+
+            return res;
+
+        }
+
+        public async static Task<SyncResult> SyncProjectsToSalesforce2(SqlConnection conn, OracleConnection oracleConnection, string costCenterId, string ccSalesForceId, string ocpKey, string apiurl, string sfToken, string env, string specielleProsjekt)
+        {
+
+            var res = new SyncResult();
+
+            var projects = GetProjectsWithWorkOrders(conn, costCenterId, specielleProsjekt);
+
+            if(projects.Count == 0)
+            {
+                LogHelper.WriteLine($"Inga projekt finns før koststed: {costCenterId}");
+            }
+
+            res.Attempted = projects.Count;
+
+            int count = 0;
+            using (var http = new HttpClient())
+            {
+
+                foreach (var p in projects)
+                {
+                    count++;
+                    try
+                    {
+                        string repoProject = LocalProjects.GetSfProjectId(conn, p.ProjectId);
+                        if (string.IsNullOrEmpty(p.sfNr) && !string.IsNullOrEmpty(repoProject))
+                        {
+                            var ProNum = GetExistingProjectId(http, $"{apiurl}/salesforce/v1/", sfToken, repoProject, ocpKey);
+                            p.sfNr = ProNum[0].ToString();
+                            p.SfProjectId = repoProject;
+                            using (var tx = conn.BeginTransaction())
+                            {
+                                SaveSfProject(conn, tx, p);
+                                tx.Commit();
+                            }
+                        }
+                        if (string.IsNullOrEmpty(repoProject))
+                        {
+                            string AccountId = GetAccountIdByCustomerId(conn, p.CustomerInfoId);
+                            var upn = GetUsers.GetDpUser(p.ProjectManagerEmployeeNr, conn);
+                            string username = "";
+
+                            if(upn is null)
+                            {
+                                LogHelper.WriteLine($"⚠️ Projekt {p.ParentProjectId}. Projektmanagern saknas: {p.ProjectManagerEmployeeNr}");
+                            }
+
+                            if (upn != null && !string.IsNullOrWhiteSpace(upn.UserPrincipalName))
+                            {
+                                int atIndex = upn.UserPrincipalName.IndexOf('@');
+                                if (atIndex > 0)
+                                {
+                                    username = upn.UserPrincipalName.Substring(0, atIndex);
+                                }
+                                else
+                                {
+                                    username = upn.UserPrincipalName;
+                                }
+                            }
+                            var OwnerIdData = MigrateAccount.Get_SFUser(username, conn);
+                            string OwnerId;
+                            if (OwnerIdData is null)
+                            {
+                                OwnerId = GetSfUserIdByAlias(username, sfToken, apiurl, ocpKey, http);
+                            }
+                            else
+                            {
+                                OwnerId = OwnerIdData.Sf_UserId;
+                            }
+
+                            //Behøver hæmta Bygg
+                            string locationId = GetLocationIdForBygg(conn, oracleConnection, sfToken, ocpKey, apiurl, p);
+
+                            string serviceTerritoryId = AppConfig.ServiceTerritoryId(costCenterId, env);
+                            string implementationModel__c = "";
+
+                            switch (p.ProductType ?? "")
+                            {
+                                case "101":
+                                    {
+                                        implementationModel__c = "Total Enterprise";
+                                        break;
+                                    }
+                                case "103":
+                                    {
+                                        implementationModel__c = "Execution Enterprise";
+                                        break;
+                                    }
+                                case "102":
+                                case "104":
+                                    {
+                                        implementationModel__c = "Collaborative Enterprise";
+                                        break;
+                                    }
+                            }
+
+                            var payload = BuildCompositePayload2(p, AccountId, OwnerId, ccSalesForceId, env, implementationModel__c, serviceTerritoryId, locationId);
+
+                            var resp = await PostComposite(http, $"{apiurl}/salesforce/v1/composite", ocpKey, sfToken, payload);
+
+                            ApplyCompositeResponse2(p, resp);
+
+                            using (var tx = conn.BeginTransaction())
+                            {
+                                SaveSfProject(conn, tx, p);
+                                foreach (var wo in p.WorkOrders)
+                                    SaveSfWorkOrder(conn, tx, wo);
+                                tx.Commit();
+                            }
+
+                            if (string.IsNullOrEmpty(p.ErrorMsg))
+                            {
+                                res.Succeeded += 1;
+                            }
+                            else
+                            {
+                                res.Failed += 1;
+                                res.Errors.Add($"Project {p.ProjectId}: {p.ErrorMsg}");
+                            }
+                        }
+                        // Verfi
+                        if (!string.IsNullOrEmpty(repoProject))
+                        {
+                            var existing = GetExistingLineItems(http, $"{apiurl}/salesforce/v1/", sfToken, repoProject, ocpKey, p.WorkOrders, conn);
+
+                            var missing = GetMissingLineItems(p, existing);
+                            if (missing.Count > 0)
+                            {
+                                CreateMissingLineItems(http, $"{apiurl}/salesforce/v1/", sfToken, conn, p, repoProject, ocpKey, missing, costCenterId);
                             }
                         }
                     }
@@ -1706,11 +1832,19 @@ ORDER BY p.projectId;";
 
         }
 
-        public static void UpdateProjects(SqlConnection conn, OAuthConfig CustKeys, string ocpkey, string apiurl, string dep, string env)
+        public static void UpdateProjects(SqlConnection conn, OAuthConfig CustKeys, string ocpkey, string apiurl, string dep, string env, string specielleProsjekt)
         {
             string SfToken = dpUtil.RequestToken("https://login.microsoftonline.com/2ee9dc6c-c8c5-4dc5-becd-502e17631358/oauth2/v2.0/token", CustKeys.ClientId, CustKeys.ClientSecret, CustKeys.Scope, CustKeys.OcpSubscriptionKey);
             var cc = CostCenters.GetCostCenterByCostCenterID(conn, dep);
-            var result = SyncProjectsToSalesforce(conn, dep, ocpkey, apiurl, SfToken, cc.Id, env).GetAwaiter().GetResult();
+            var result = SyncProjectsToSalesforce(conn, dep, ocpkey, apiurl, SfToken, cc.Id, env, specielleProsjekt).GetAwaiter().GetResult();
+            LogHelper.WriteLine($"Attempted={result.Attempted}, OK={result.Succeeded}, Failed={result.Failed}");
+            foreach (var e in result.Errors)
+                LogHelper.WriteLine(e);
+        }
+        public static void UpdateProjects2(SqlConnection conn, OracleConnection oracleConnection, OAuthConfig CustKeys, string ocpkey, string apiurl, string sfToken, string dep, string env, string specielleProsjekt)
+        {
+            var cc = CostCenters.GetCostCenterByCostCenterID(conn, dep);
+            var result = SyncProjectsToSalesforce2(conn, oracleConnection, dep, cc.Id, ocpkey, apiurl, sfToken, env, specielleProsjekt).GetAwaiter().GetResult();
             LogHelper.WriteLine($"Attempted={result.Attempted}, OK={result.Succeeded}, Failed={result.Failed}");
             foreach (var e in result.Errors)
                 LogHelper.WriteLine(e);
@@ -1899,6 +2033,65 @@ WHEN NOT MATCHED THEN INSERT (
             }
 
         }
+        public static void ApplyCompositeResponse2(ProjectWithWorkOrders project, JObject resp)
+        {
+
+            project.ErrorMsg = null;
+            project.SfProjectId = null;
+
+            // reset per workorder
+            foreach (var wo in project.WorkOrders)
+            {
+                wo.ErrorMsg = null;
+                wo.SfWorkOrderId = null;
+            }
+
+            JArray arr = resp["compositeResponse"] as JArray;
+            if (arr is null)
+            {
+                project.ErrorMsg = "Missing compositeResponse";
+                return;
+            }
+
+            foreach (JObject item in arr)
+            {
+
+                string refId = item["referenceId"]?.ToString();
+                var httpCode = item["httpStatusCode"]?.ToObject<int>();
+
+                if (refId == "NewWorkOrder")
+                {
+                    if ((httpCode.HasValue ? httpCode.Value == 201 : (bool?)null).GetValueOrDefault() || (httpCode.HasValue ? httpCode.Value == 200 : (bool?)null).GetValueOrDefault())
+                    {
+                        project.SfProjectId = item["body"]?["id"]?.ToString();
+                    }
+                    else
+                    {
+                        project.ErrorMsg = item["body"]?.ToString(Formatting.None);
+                    }
+                }
+                else if (refId is not null && refId.StartsWith("WO"))
+                {
+
+                    string workorderId = refId.Replace("WO", "").Replace("_", "-");
+                    //if (int.TryParse(refId.Replace("wo-", ""), out idx))
+                    //{
+                    var wo = project.WorkOrders.FirstOrDefault(w => w.WorkorderId == workorderId);
+                    if(wo != null)
+                    {
+                        if ((httpCode.HasValue ? httpCode.Value == 201 : (bool?)null).GetValueOrDefault() || (httpCode.HasValue ? httpCode.Value == 200 : (bool?)null).GetValueOrDefault())
+                        {
+                            wo.SfWorkOrderId = item["body"]?["id"]?.ToString();
+                        }
+                        else
+                        {
+                            wo.ErrorMsg = item["body"]?.ToString(Formatting.None);
+                        }
+                    }
+                }
+            }
+        }
+
         private static string ToSalesforceDateTime(string input)
         {
 
@@ -1977,7 +2170,21 @@ WHEN NOT MATCHED THEN INSERT (
             }
             // Header: WorkOrder
             // {"CostCenterId__c", project.CostCentreId}, ' evt. map fra costcenter
-            var headerBody = new JObject() { { "Subject", project.Name }, { "Status", "New" }, { "Description", project.Name }, { "RecordTypeId", "012Sh0000040O6UIAU" }, { "AccountId", accountid }, { "StartDate", ToSalesforceDateTime(project.DateFrom) }, { "CostCenter__c", costCenter__C }, { "BuildingType__c", project.BuildingType }, { "CustomerReference__c", project.CustomerReference }, { "DeliveryTerms__c", Standard }, { "Unit4MigratedID__c", project.ProjectId }, { "Ownerid", OwnerNewID }, { "InvoicingMethod__c", "Fixed Price" }, { "FixedPrice__c", contract.Total } };
+            var headerBody = new JObject() { 
+                { "Subject", project.Name }
+                , { "Status", "New" }
+                , { "Description", project.Name }
+                , { "RecordTypeId", "012Sh0000040O6UIAU" }
+                , { "AccountId", accountid }
+                , { "StartDate", ToSalesforceDateTime(project.DateFrom) }
+                , { "CostCenter__c", costCenter__C }
+                , { "BuildingType__c", project.BuildingType }
+                , { "CustomerReference__c", project.CustomerReference }
+                , { "DeliveryTerms__c", Standard }
+                , { "Unit4MigratedID__c", project.ProjectId }
+                , { "Ownerid", OwnerNewID }
+                , { "InvoicingMethod__c", "Fixed Price" }
+                , { "FixedPrice__c", contract.Total } };
 
             composite.Add(new JObject() { { "method", "POST" }, { "url", "/services/data/v62.0/sobjects/WorkOrder" }, { "referenceId", "NewWorkOrder" }, { "body", headerBody } });
 
@@ -1999,5 +2206,73 @@ WHEN NOT MATCHED THEN INSERT (
 
         }
 
+        public static JObject BuildCompositePayload2(ProjectWithWorkOrders project, string accountid, string Ownerid, string costCenterId, string env, string implementationModel__c, string serviceTerritoryId, string locationId)
+        {
+
+            var composite = new JArray();
+            string jsonText = project.Contract;
+            var contract = ExtractContractInfo(jsonText);
+
+            string Standard = "";
+            if (Strings.LCase(contract.Standard) == "std" || Strings.LCase(contract.Standard) == "nu06")
+            {
+                Standard = null;
+            }
+            else
+            {
+                Standard = contract.Standard;
+            }
+            // Header: WorkOrder
+            // {"CostCenterId__c", project.CostCentreId}, ' evt. map fra costcenter
+            var headerBody = new JObject() {
+                { "Subject", project.Name }
+                , { "Status", "New" }
+                , { "Description", project.Name }
+                , { "RecordTypeId", "012Sh0000040O6UIAU" }
+                , { "AccountId", accountid }
+                //, { "ProductType", project.ProductType }
+                , { "ServiceTerritoryId", serviceTerritoryId }
+                , { "LocationId", locationId }
+                , { "StartDate", ToSalesforceDateTime(project.DateFrom) }
+                , { "CostCenter__c", costCenterId }
+                , { "BuildingType__c", project.BuildingType }
+                , { "CustomerReference__c", project.CustomerReference }
+                , { "DeliveryTerms__c", Standard }
+                , { "Unit4MigratedID__c", project.ProjectId }
+                , { "Ownerid", Ownerid }
+                , { "ImplementationModel__c", implementationModel__c }
+                , { "InvoicingMethod__c", "Fixed Price" }
+                , { "FixedPrice__c", contract.Total } };
+            //, { "TotalFixedPrice__c", contract.Total } };
+
+            composite.Add(new JObject() { { "method", "POST" }, { "url", "/services/data/v62.0/sobjects/WorkOrder" }, { "referenceId", "NewWorkOrder" }, { "body", headerBody } });
+
+            foreach (var wo in project.WorkOrders.OrderBy(x => x.WorkorderId))
+            {
+                string[] woSplit = wo.WorkorderId?.Split('-');
+                if (woSplit?[0] == project.ProjectId && wo.Status == "N")
+                {
+                    var dates = ParseDateRange(wo.Dates);
+
+                    var body = new JObject() { 
+                        { "WorkOrderId", "@{NewWorkOrder.id}" }
+                        , { "Subject", wo.WorkorderName }
+                        , { "Description", "" }
+                        , { "CostCenterId__c", costCenterId }
+                        , { "Building__c", locationId } 
+                        , { "ServiceTerritoryId", serviceTerritoryId } 
+                        , { "StartDate", dates.DateFrom } 
+                        , { "EndDate", dates.DateTo } 
+                        , { "FixedPrice__c", woSplit?[1] == "100" ? contract.Total : 0 } 
+                        , { "Unit4MigratedID__c", wo.WorkorderId } 
+                        , { "externalid__c", wo.WorkorderId } 
+                    };
+
+                    composite.Add(new JObject() { { "method", "POST" }, { "url", "/services/data/v62.0/sobjects/WorkOrderLineItem" }, { "referenceId", $"WO{wo.WorkorderId.Replace("-", "_")}" }, { "body", body } });
+                }
+            }
+
+            return new JObject() { { "compositeRequest", composite } };
+        }
     }
 }

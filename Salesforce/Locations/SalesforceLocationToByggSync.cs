@@ -30,8 +30,8 @@ namespace MigrateFokusToSF
             const string soql = @"SELECT Id, ExternalID__c, LocationType,
 Address__CountryCode__s, Address__PostalCode__s, Address__City__s,
 Address__Street__s, Address__Latitude__s, Address__Longitude__s, AccountId
-FROM Location
-WHERE Address__Street__s='Evangerveien 4'";
+FROM Location";
+//WHERE Address__Street__s='Evangerveien 4'";
 
             string requestUrl = $"{apiUrl.TrimEnd('/')}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
             int fetched = 0;

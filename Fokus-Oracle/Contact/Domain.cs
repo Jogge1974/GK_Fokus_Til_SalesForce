@@ -152,6 +152,9 @@ namespace MigrateFokusToSF.Domain.Models
         public string DEPNO { get; set; }
         public string DEPNAME { get; set; }
         public string BYGGID { get; set; }
+        public string BYGG_ADRESSE { get; set; }
+        public string BYGG_POSTSTED { get; set; }
+        public string BYGG_POSTNR { get; set; }
         public string Notat { get; set; }
         public string AvtaleType { get; set; }
         public string PrixIndex { get; set; }
@@ -166,6 +169,8 @@ namespace MigrateFokusToSF.Domain.Models
 
         public string PrePaid { get; set; }
         public string PriceType { get; set; }
+        
+        public string AGREE_CD { get; set; }
     }
 
 

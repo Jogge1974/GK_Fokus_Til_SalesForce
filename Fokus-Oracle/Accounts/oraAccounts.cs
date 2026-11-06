@@ -6,7 +6,7 @@ using Oracle.ManagedDataAccess.Client;
 namespace MigrateFokusToSF
 {
 
-    static class oraAccounts
+    public static class oraAccounts
     {
         public class OracleCustomer
         {

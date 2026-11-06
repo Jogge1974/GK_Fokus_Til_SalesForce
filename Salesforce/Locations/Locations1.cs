@@ -473,135 +473,28 @@ namespace MigrateFokusToSF
             using (var cmd = connection.CreateCommand())
             {
 
-                cmd.CommandText = @"WITH agreement_buildings AS
-                                    (
-                                        SELECT asset.PER_ADDR_ID AS building_id
-                                        FROM SIEBEL.S_AGREE_ITEM agreement_item
-                                        JOIN SIEBEL.S_ASSET asset
-                                            ON asset.ROW_ID = agreement_item.ASSET_ID
-                                        WHERE agreement_item.DOC_AGREE_ID = '" + agreementId + @"'
-
-                                        UNION
-
-                                        SELECT covered_asset.PER_ADDR_ID
-                                        FROM SIEBEL.S_AGREE_ITEM agreement_item
-                                        JOIN SIEBEL.S_AGREE_ITM_REL relation
-                                            ON relation.ROW_ID = agreement_item.CVRD_ASSET_ID
-                                        JOIN SIEBEL.S_ASSET covered_asset
-                                            ON covered_asset.ROW_ID = relation.ASSET_ID
-                                        WHERE agreement_item.DOC_AGREE_ID = '" + agreementId + @"'
-                                    ),
-
-                                    building_ids AS
-                                    (
-                                        SELECT address.ROW_ID AS building_id
-                                        FROM SIEBEL.S_ADDR_PER address
-                                        LEFT JOIN agreement_buildings agreement_building
-                                            ON agreement_building.building_id = address.ROW_ID
-                                        WHERE address.PREMISE_FLG = 'Y'
-                                          AND address.X_GK_INACTIVE_FLG <> 'Y'
-                                          AND agreement_building.building_id IS NOT NULL
-                                    ),
-
-                                    system_counts AS
-                                    (
-                                        SELECT
-                                            asset.PER_ADDR_ID AS building_id,
-                                            COUNT(*)          AS AntallSystem,
-                                            MAX(asset.CREATED) AS CreateSystem
-                                        FROM SIEBEL.S_ASSET asset
-                                        JOIN building_ids building
-                                            ON building.building_id = asset.PER_ADDR_ID
-                                        WHERE asset.PAR_ASSET_ID IS NULL
-                                          AND (
-                                                asset.STATUS_CD <> 'Liquidated'
-                                                OR asset.STATUS_CD IS NULL
-                                              )
-                                          AND EXISTS
-                                          (
-                                              SELECT 1
-                                              FROM SIEBEL.S_PROD_INT product
-                                              JOIN SIEBEL.S_VOD vod
-                                                  ON vod.OBJECT_NUM = product.CFG_MODEL_ID
-                                              JOIN SIEBEL.S_VOD_VER vod_version
-                                                  ON vod_version.VOD_ID = vod.ROW_ID
-                                              WHERE product.ROW_ID = asset.PROD_ID
-                                                AND vod_version.VER_NUM = 1
-                                          )
-                                        GROUP BY asset.PER_ADDR_ID
-                                    )
-
-                                    SELECT
+                string sql = @"SELECT
                                         address.ROW_ID             AS BYGG_ROW_ID,
                                         address.ADDR               AS byggaddr,
                                         address.CITY               AS byggcity,
                                         address.ZIPCODE            AS byggzipcode,
                                         address.COUNTRY            AS byggcountry,
-
-                                        address_ext.SQR_FEET       AS ByggAreal,
                                         address_ext.PREMISE_TYPE_CD AS byggkategori,
-
-                                        address.GEOCD_VALID_FLG    AS bygggeo,
-
-                                        department.NAME            AS byggkontakt_depname,
-                                        department.DEPT_NUM        AS byggkontakt_depno,
-                                        owner_contact.LOGIN        AS byggkontakt,
-
-                                        address_ext.PROVINCE       AS bygggnr,
-                                        address_ext.THOROUGHFARE   AS byggbnr,
-
-                                        address.DESCRIPTOR         AS notater,
-
                                         account.ROW_ID             AS FP_ROW_ID,
                                         account.OU_NUM_1           AS FP_Reskontro,
-                                        account.X_AX_INTEGRATION_ID,
-
-                                        address.LAST_UPD,
-                                        address.CREATED,
-                                        address.LAST_UPD_BY,
-
                                         address.LATITUDE,
-                                        address.LONGITUDE,
-                                        address.X_GK_ADDR_ALIAS    AS ByggAlias,
+                                        address.LONGITUDE
+                                    FROM SIEBEL.S_ADDR_PER address
+                                    LEFT JOIN SIEBEL.S_ADDR_PER_CUTX address_ext ON address_ext.PAR_ROW_ID = address.ROW_ID
+                                    LEFT JOIN SIEBEL.S_ORG_EXT account ON account.ROW_ID = address.BILLACCT_ID
+                                    WHERE address.ROW_ID = '" + rad.BYGGID + @"'";
 
-                                        systems.AntallSystem,
-                                        systems.CreateSystem
-
-                                    FROM building_ids building
-
-                                    JOIN SIEBEL.S_ADDR_PER address
-                                        ON address.ROW_ID = building.building_id
-
-                                    LEFT JOIN SIEBEL.S_ADDR_PER_CUTX address_ext
-                                        ON address_ext.PAR_ROW_ID = address.ROW_ID
-
-                                    LEFT JOIN SIEBEL.S_ORG_EXT account
-                                        ON account.ROW_ID = address.BILLACCT_ID
-
-                                    LEFT JOIN SIEBEL.S_CONTACT owner_contact
-                                        ON owner_contact.ROW_ID = address.X_OWNER_PER_ID
-
-                                    LEFT JOIN SIEBEL.S_POSTN position
-                                        ON position.ROW_ID = owner_contact.PR_HELD_POSTN_ID
-
-                                    LEFT JOIN SIEBEL.S_ORG_EXT department
-                                        ON department.ROW_ID = position.OU_ID
-
-                                    LEFT JOIN system_counts systems
-                                        ON systems.building_id = address.ROW_ID
-
-                                    ORDER BY
-                                        address.ADDR,
-                                        address.CITY";
+                cmd.CommandText = sql;
 
                 using (var reader = cmd.ExecuteReader())
                 {
-
                     while (reader.Read())
                     {
-
-                        int antallOrdinal = reader.GetOrdinal("AntallSystem");
-
                         var bygg = new ByggDto()
                         {
                             ByggAddr = DbString(reader, "byggaddr"),
@@ -614,20 +507,72 @@ namespace MigrateFokusToSF
                             FP_RowId = DbString(reader, "FP_ROW_ID"),
                             FP_Reskontro = DbString(reader, "FP_Reskontro"),
                             Latitude = DbNullableDecimal(reader, "LATITUDE"),
-                            Longitude = DbNullableDecimal(reader, "LONGITUDE"),
-                            AntallSystem = DbNullableInt(reader, antallOrdinal),
-                            CreateSystem = DbNullableDate(reader, "CreateSystem")
+                            Longitude = DbNullableDecimal(reader, "LONGITUDE")
                         };
 
-
                         result.Add(bygg);
-
                     }
 
                 }
             }
 
             return result;
+        }
+
+        public static List<ByggDto> GetByggNOfromOracleByByggId(OracleConnection connection, string byggId)
+        {
+            List<ByggDto> bygg = new List<ByggDto>();
+
+            if(string.IsNullOrEmpty(byggId))
+            {
+                return null;
+            }
+
+            using (var cmd = connection.CreateCommand())
+            {
+
+                string sql = @"SELECT
+                                        address.ROW_ID             AS BYGG_ROW_ID,
+                                        address.ADDR               AS byggaddr,
+                                        address.CITY               AS byggcity,
+                                        address.ZIPCODE            AS byggzipcode,
+                                        address.COUNTRY            AS byggcountry,
+                                        address_ext.PREMISE_TYPE_CD AS byggkategori,
+                                        account.ROW_ID             AS FP_ROW_ID,
+                                        account.OU_NUM_1           AS FP_Reskontro,
+                                        address.LATITUDE,
+                                        address.LONGITUDE
+                                    FROM SIEBEL.S_ADDR_PER address
+                                    LEFT JOIN SIEBEL.S_ADDR_PER_CUTX address_ext ON address_ext.PAR_ROW_ID = address.ROW_ID
+                                    LEFT JOIN SIEBEL.S_ORG_EXT account ON account.ROW_ID = address.BILLACCT_ID
+                                    WHERE address.ROW_ID = '" + byggId + @"'";
+
+                cmd.CommandText = sql;
+
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        bygg.Add(new ByggDto()
+                        {
+                            ByggAddr = DbString(reader, "byggaddr"),
+                            ByggCity = DbString(reader, "byggcity"),
+                            ByggZipcode = DbString(reader, "byggzipcode"),
+                            ByggCountry = DbString(reader, "byggcountry"),
+                            ByggCountryCode = GetByggCountryCode(DbString(reader, "byggcountry")),
+                            ByggKategori = DbString(reader, "byggkategori"),
+                            ByggRowId = DbString(reader, "BYGG_ROW_ID"),
+                            FP_RowId = DbString(reader, "FP_ROW_ID"),
+                            FP_Reskontro = DbString(reader, "FP_Reskontro"),
+                            Latitude = DbNullableDecimal(reader, "LATITUDE"),
+                            Longitude = DbNullableDecimal(reader, "LONGITUDE")
+                        });
+                    }
+
+                }
+            }
+
+            return bygg;
         }
 
         public static List<ByggDto> GetByggNOfromOracleById(OracleConnection connection, string byggID)
@@ -1638,59 +1583,200 @@ namespace MigrateFokusToSF
             // LogHelper.WriteLine("Sync ferdig.")
             return byggeneRes;
         }
-        public static List<SfContactModule.SfResult> RunByggSync_Oppdater_Savnede_Bygg(SqlConnection sqlConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl)
+        public static List<SfContactModule.SfResult> RunByggSyncByggIdAsync(SqlConnection sqliteConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl, Domain.Models.AvtaleRow rad)
         {
 
             var byggeneRes = new List<SfContactModule.SfResult>();
 
             // LogHelper.WriteLine("Henter bygg fra Oracle...")
-            List<ByggDto> byggliste = GetByggNOfromOracleForAktiveAvtaler(oracleConn);
-            
-            // Loghel.WriteLine("Henter accounts/kunder fra SQL Server tbl_sf_accounts...")
-            List<localAccount.SfAccountLocal> accounts = localAccount.GetAccountsByIdPrefix(sqlConn, "001");
+            var byggliste = new List<ByggDto>();
+            if (rad is null)
+            {
+                byggliste = GetByggNOfromOracle(oracleConn);
+            }
+            else
+            {
+                byggliste = GetByggNOfromOracleByAvtale(oracleConn, rad);
+            }
+            // Dim byggListe = GetByggNOfromOracle(oracleConn)
+
+            // LogHelper.WriteLine($"Antall bygg: {byggliste.Count}")
+
+            // Loghel.WriteLine("Henter accounts fra SQLite...")
+            //var accounts = localAccount.GetAccountsByIdPrefix(sqliteConn, "001");
+            var account = localAccount.GetAccountsByCustomerNumber(sqliteConn, rad.RESKONTRO);
 
             // LogHelper.WriteLine($"Antall accounts: {accounts.Count}")
 
             // Lag rask lookup
-            Dictionary<string, localAccount.SfAccountLocal> accountLookup = accounts.Where(a => !string.IsNullOrEmpty(a.CustomerID__c)).ToDictionary(a => a.CustomerID__c);
+            //var accountLookup = accounts.Where(a => a.CustomerID__c == rad.RESKONTRO && !string.IsNullOrEmpty(a.CustomerID__c)).ToDictionary(a => a.CustomerID__c);
 
             // LogHelper.WriteLine("Starter sync...")
 
             foreach (var bygg in byggliste)
             {
                 var ByggRes = new SfContactModule.SfResult();
+                //localAccount.SfAccountLocal account = null;
 
-                if (ShouldCreateBygg2(sqlConn, bygg))
+                if (rad is null)
                 {
-                    //Leta upp account/kunde
-                    localAccount.SfAccountLocal account = null;
-                    if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                    if (new DateTime(2020, 12, 31) is var arg1 && bygg.CreateSystem is { } arg2 && arg2 > arg1)
                     {
-                        account = accountLookup[bygg.FP_Reskontro];
-                    }
+                        if (ShouldCreateBygg(sqliteConn, bygg.ByggRowId, account != null ? account.Id : (string)null))
+                        {
 
-                    //var svar = UpdateSfByggAsync(sqlConn, new List<ByggDto>() { bygg }, account, sfToken, ocpKey, envurl);
-                    //ByggRes.SfId = svar[0].ByggSfID;
-                    //byggeneRes.Add(ByggRes);
-                    LogHelper.WriteLine($"{bygg.ByggAddr}, {bygg.ByggCity}, {bygg.ByggRowId} kommer uppdateras. {bygg.ByggSfId}");
+                            //if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                            if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && account != null)
+                            {
+
+                                //account = accountLookup[bygg.FP_Reskontro];
+
+                            }
+
+
+                            var svar = UpdateSfByggAsync(sqliteConn, new List<ByggDto>() { bygg }, account, sfToken, ocpKey, envurl);
+                            ByggRes.SfId = svar[0].ByggSfID;
+                            byggeneRes.Add(ByggRes);
+                        }
+
+                        else
+                        {
+                            var Bygget = new List<string>();
+                            var ByggData = GetByggRecord(sqliteConn, bygg.ByggRowId);
+                            Bygget.Add(ByggData.ByggSfId.ToString());
+                            ByggRes.SfId = ByggData.ByggSfId;
+                            byggeneRes.Add(ByggRes);
+                            SyncBatchAsync(sqliteConn, Bygget, sfToken, ocpKey, envurl);
+                        }
+                    }
                 }
                 else
                 {
-                    //var Bygget = new List<string>();
-                    //var ByggData = GetByggRecord(sqlConn, bygg.ByggRowId);
-                    //Bygget.Add(ByggData.ByggSfId.ToString());
-                    //ByggRes.SfId = ByggData.ByggSfId;
-                    //byggeneRes.Add(ByggRes);
-                    //SyncBatchAsync(sqlConn, Bygget, sfToken, ocpKey, envurl);
-                    byggeneRes.Add(new SfContactModule.SfResult()
+                    var Billing = localSFContact.GetContactByRowId(sqliteConn, rad.billing_id);
+                    var Contact = localSFContact.GetContactByRowId(sqliteConn, rad.contact_id);
+                    if (ShouldCreateBygg(sqliteConn, bygg.ByggRowId, account != null ? account.Id : (string)null))
                     {
-                        SfId = $"{bygg.ByggAddr}, {bygg.ByggCity}",
-                        ErrorMsg = ""
-                    });
+                        //localAccount.SfAccountLocal account = null;
+
+                        //if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && accountLookup.ContainsKey(bygg.FP_Reskontro))
+                        if (!string.IsNullOrEmpty(bygg.FP_Reskontro) && account != null)
+                        {
+
+                            //account = accountLookup[bygg.FP_Reskontro];
+
+                        }
+
+
+                        var Res = UpdateSfByggAsync(sqliteConn, new List<ByggDto>() { bygg }, account, sfToken, ocpKey, envurl);
+                        ByggRes.SfId = Res[0].ByggSfID;
+                        byggeneRes.Add(ByggRes);
+                        if (Billing is not null)
+                        {
+                            if (string.IsNullOrEmpty(Billing.SfContactId) == false)
+                            {
+                                var result = SalesforceContactLocationService.UpsertSfContactLocationCompositeAsync(accessToken: sfToken, contactId: Billing.SfContactId, locationId: Res[0].ByggSfID, ocpkey: ocpKey, apiurl: envurl, role: "Invoice", businessSegment: "Ventilation", contactType: "External", failIfMultiple: true).GetAwaiter().GetResult();
+                            }
+                        }
+                        if (Contact is not null)
+                        {
+                            if (string.IsNullOrEmpty(Contact.SfContactId) == false)
+                            {
+                                var result = SalesforceContactLocationService.UpsertSfContactLocationCompositeAsync(accessToken: sfToken, contactId: Contact.SfContactId, locationId: Res[0].ByggSfID, ocpkey: ocpKey, apiurl: envurl, role: "Building", businessSegment: "Ventilation", contactType: "External", failIfMultiple: true).GetAwaiter().GetResult();
+
+                                // LogHelper.WriteLine(result.Status)
+                                // LogHelper.WriteLine(result.Id)
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // Dim Billing = GetContactByRowId(sqliteConn, rad.billing_id)
+                        // Dim Contact = GetContactByRowId(sqliteConn, rad.contact_id)
+                        var Bygget = new List<string>();
+                        var ByggData = GetByggRecord(sqliteConn, bygg.ByggRowId);
+                        ByggRes.SfId = ByggData.ByggSfId;
+                        byggeneRes.Add(ByggRes);
+                        if (Billing is not null)
+                        {
+                            if (string.IsNullOrEmpty(Billing.SfContactId) == false)
+                            {
+                                var result = SalesforceContactLocationService.UpsertSfContactLocationCompositeAsync(accessToken: sfToken, contactId: Billing.SfContactId, locationId: ByggData.ByggSfId, ocpkey: ocpKey, apiurl: envurl, role: "Invoice", businessSegment: "Ventilation", contactType: "External", failIfMultiple: true).GetAwaiter().GetResult();
+                            }
+                        }
+                        if (Contact is not null)
+                        {
+                            if (string.IsNullOrEmpty(Contact.SfContactId) == false)
+                            {
+                                var result = SalesforceContactLocationService.UpsertSfContactLocationCompositeAsync(accessToken: sfToken, contactId: Contact.SfContactId, locationId: ByggData.ByggSfId, ocpkey: ocpKey, apiurl: envurl, role: "Building", businessSegment: "Ventilation", contactType: "External", failIfMultiple: true).GetAwaiter().GetResult();
+                            }
+                        }
+                        Bygget.Add(ByggData.ByggSfId.ToString());
+                        SyncBatchAsync(sqliteConn, Bygget, sfToken, ocpKey, envurl);
+                    }
                 }
             }
 
             // LogHelper.WriteLine("Sync ferdig.")
+            return byggeneRes;
+        }
+        public static List<SfContactModule.SfResult> RunByggSync_Oppdater_Savnede_Bygg(SqlConnection sqlConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl, Domain.Models.AvtaleRow rad)
+        {
+            var byggeneRes = new List<SfContactModule.SfResult>();
+
+            if(string.IsNullOrEmpty(rad.BYGGID))
+            {
+                return null;
+            }
+
+            var byggliste = GetByggNOfromOracleByAvtale(oracleConn, rad);
+
+            //var account = localAccount.GetAccountsByCustomerNumber(sqlConn, rad.RESKONTRO);
+
+            foreach (var bygg in byggliste)
+            {
+                var ByggRes = new SfContactModule.SfResult();
+
+                var Res = CreateOrUpdateSfByggAsync(sqlConn, new List<ByggDto>() { bygg }, null, sfToken, ocpKey, envurl);
+                if(Res.Count > 0)
+                {
+                    ByggRes.SfId = Res[0].ByggSfID;
+                    byggeneRes.Add(ByggRes);
+                }
+            }
+
+            return byggeneRes;
+        }
+        public static List<SfContactModule.SfResult> RunByggSync_Oppdater_Savnet_Bygg(SqlConnection sqlConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl, string byggId)
+        {
+            var byggeneRes = new List<SfContactModule.SfResult>();
+
+            if (string.IsNullOrEmpty(byggId))
+            {
+                return null;
+            }
+
+            var byggliste = GetByggNOfromOracleByByggId(oracleConn, byggId);
+
+            if(byggliste == null || byggliste.Count == 0)
+            {
+                LogHelper.WriteLine($"Ingen bygg funnet for ByggId: {byggId}");
+                return null;
+            }
+            else if (byggliste.Count > 1)
+            {
+                LogHelper.WriteLine($"Flere bygg funnet for ByggId: {byggId}. Antall: {byggliste.Count}");
+                return null;
+            }
+
+            foreach (var bygg in byggliste)
+            {
+                var ByggRes = new SfContactModule.SfResult();
+
+                var Res = CreateOrUpdateSfByggAsync(sqlConn, new List<ByggDto>() { bygg }, null, sfToken, ocpKey, envurl);
+                ByggRes.SfId = Res[0].ByggSfID;
+                byggeneRes.Add(ByggRes);
+            }
+
             return byggeneRes;
         }
         public static object SyncBatchAsync(SqlConnection sqliteConn, List<string> idBatch, string sfToken, string ocpkey, string envUrl)
@@ -1698,9 +1784,7 @@ namespace MigrateFokusToSF
 
             string idList = string.Join(",", idBatch.Select(x => $"'{x}'"));
 
-            string soql = $@"SELECT Id, ExternalID__c
-   FROM Location
-   WHERE Id IN ({idList})";
+            string soql = $@"SELECT Id, ExternalID__c FROM Location  WHERE Id IN ({idList})";
 
             string url = envUrl + $"/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
 
@@ -1732,15 +1816,14 @@ namespace MigrateFokusToSF
                     foreach (var @record in records.EnumerateArray())
                     {
 
-                        var cmd = new SqlCommand(@"UPDATE tbl_sf_Bygg SET
- ExternalID__c = @ExternalID__c
- WHERE bygg_sf_id = @bygg_sf_id", sqliteConn, transaction);
+                        var cmd = new SqlCommand(@"UPDATE tbl_sf_Bygg SET externalid = @externalid, ExternalID__c = @ExternalID__c WHERE bygg_sf_id = @bygg_sf_id", sqliteConn, transaction);
 
                         string idValue = @record.GetProperty("Id").GetString();
                         string extIdValue = @record.GetProperty("ExternalID__c").GetString();
 
                         cmd.Parameters.AddWithValue("@bygg_sf_id", string.IsNullOrEmpty(idValue) ? global::System.DBNull.Value : idValue);
                         cmd.Parameters.AddWithValue("@ExternalID__c", string.IsNullOrEmpty(extIdValue) ? global::System.DBNull.Value : extIdValue);
+                        cmd.Parameters.AddWithValue("@externalid", string.IsNullOrEmpty(extIdValue) ? global::System.DBNull.Value : extIdValue);
                         // Nullable lat/lon
                         cmd.ExecuteNonQuery();
                     }
@@ -1942,6 +2025,278 @@ namespace MigrateFokusToSF
                 }
 
                 SaveByggRecord(conn, b);
+
+            }
+            return byggene;
+        }
+
+        public static ResultBygg UpdateSfByggAsync2(SqlConnection conn, ByggDto oracleBygg, localAccount.SfAccountLocal account, string sfToken, string ocpKey, string envurl)
+        {
+            string buildOwnerId;
+            string envStr = "Test";
+            if (envurl == "https://gk-api.azure-api.net")
+            {
+                buildOwnerId = "005Sh000005LzSDIA0";
+                envStr = "PROD";
+            }
+            else
+            {
+                buildOwnerId = "005Sh000005LzSDIA0";
+                envStr = "TEST";
+            }
+            var byggene = new List<ResultBygg>();
+            var byggRes = new ResultBygg();
+
+            LogHelper.WriteLine($" Creating : - {oracleBygg.ByggAddr} - {oracleBygg.FP}");
+
+            // Sjekk om allerede finnes
+            var existing = GetByggRecord(conn, oracleBygg.ByggRowId);
+
+            if (existing is not null && !string.IsNullOrEmpty(existing.ByggSfId))
+            {
+                byggRes.ErrMsg = null;
+                byggRes.ByggSfID = existing.ByggSfId;
+                return byggRes;
+            }
+
+            if (account is null)
+            {
+                if (envStr == "TEST")
+                {
+                    oracleBygg.AccountId = "001UB00000XSQ7rYAH";
+                    oracleBygg.ExternalId = "A-030502";
+                }
+                else
+                {
+                    oracleBygg.AccountId = "001Sh00000g69YPIAY";
+                    oracleBygg.ExternalId = "A-013039";
+                }
+            }
+            else
+            {
+                oracleBygg.AccountId = account.Id;
+                oracleBygg.ExternalId = account.ExternalID__c;
+            }
+
+            try
+            {
+                var response = PostBuildingAsync(sfToken, oracleBygg, buildOwnerId, ocpKey, envurl).GetAwaiter().GetResult();
+                var locationItem = response.compositeResponse.FirstOrDefault(x => x.referenceId == "refLocation");
+
+                if (locationItem is not null)
+                {
+                    if (locationItem.httpStatusCode >= 200 && locationItem.httpStatusCode < 300)
+                    {
+                        JsonElement idProp;
+
+                        if (locationItem.body.TryGetProperty("id", out idProp))
+                        {
+                            oracleBygg.ByggSfId = idProp.GetString();
+                            oracleBygg.ErrMsg = null;
+                            byggRes.ByggSfID = oracleBygg.ByggSfId;
+                            byggRes.ErrMsg = null;
+                        }
+                    }
+                    else
+                    {
+                        // ❌ Salesforce returnerte feil (f.eks 400)
+                        string errorMsg = $"SF feil ({locationItem.httpStatusCode})";
+
+                        if (locationItem.body.ValueKind == JsonValueKind.Array && locationItem.body.GetArrayLength() > 0)
+                        {
+                            var firstError = locationItem.body[0];
+                            JsonElement msgProp;
+
+                            if (firstError.TryGetProperty("message", out msgProp))
+                            {
+                                errorMsg += ": " + msgProp.GetString();
+                            }
+                        }
+
+                        oracleBygg.ErrMsg = errorMsg;
+                        byggRes.ByggSfID = null;
+                        byggRes.ErrMsg = oracleBygg.ErrMsg;
+                    }
+                }
+                else
+                {
+                    oracleBygg.ErrMsg = "Composite response mangler refLocation";
+                }
+            }
+
+            catch (Exception ex)
+            {
+                oracleBygg.ErrMsg = ex.Message;
+            }
+
+            SaveByggRecord(conn, oracleBygg);
+            
+            return byggRes;
+        }
+
+        public static List<ResultBygg> CreateOrUpdateSfByggAsync(SqlConnection conn, List<ByggDto> oracleRows, localAccount.SfAccountLocal account, string sfToken, string ocpKey, string envurl)
+        {
+            string buildOwnerId;
+            string envStr = "Test";
+            if (envurl == "https://gk-api.azure-api.net")
+            {
+                buildOwnerId = "005Sh000005LzSDIA0";
+                envStr = "PROD";
+            }
+            else
+            {
+                // buildOwnerId = "005UB00000Gz6VhYAJ"
+                buildOwnerId = "005Sh000005LzSDIA0";
+                envStr = "TEST";
+            }
+            var byggene = new List<ResultBygg>();
+            var byggRes = new ResultBygg();
+            foreach (var b in oracleRows)
+            {
+                // Sjekk om allerede finnes
+                var existing = GetByggRecord(conn, b.ByggRowId);
+
+                if (existing is not null && !string.IsNullOrEmpty(existing.ByggSfId))
+                {
+                    JObject sfBygg = Utilities.GetDataFromSalesforceById("Location", existing.ByggSfId, sfToken, ocpKey, envurl);
+
+                    if(sfBygg == null)
+                    {
+                        //Bygget finns ändå inte i Salesforce. Kolla med adressen
+                        List<JObject> sfByggByAddress = Utilities.GetDataFromSalesforce($"select Id, ExternalId__c from Location where Name='{b.ByggAddr.Trim()}, {b.ByggZipcode.Trim()} {b.ByggCity.Trim()}'", sfToken, ocpKey, envurl);
+                        if(sfByggByAddress.Count > 0)
+                        {
+                            //Bygget finns i Salesforce med samma adress. Uppdatera Bygg_sf_id
+                            Utilities.PostDataToSqlServer(conn, $"update tbl_sf_bygg set Bygg_sf_id='{sfByggByAddress[0]["Id"].ToString()}', ExternalId__c='{sfByggByAddress[0]["ExternalId__c"].ToString()}' where Bygg_row_id='{b.ByggRowId}'");
+                            existing.ByggSfId = sfByggByAddress[0]["Id"].ToString();
+                        }
+                        else
+                        {
+                            //Bygget finns inte i Salesforce. Skapa nytt
+                            Utilities.PostDataToSqlServer(conn, $"update tbl_sf_bygg set errmsg='Bygget saknas i Salesforce trots att det finns i tbl_sf_bygg', Bygg_sf_id=null, ExternalId__c=null where Bygg_row_id='{b.ByggRowId}'");
+                        }
+                        continue;
+                    }
+                    else if (sfBygg["Address__Street__s"]?.ToString() != b.ByggAddr.Trim().Replace("  ", " ") || sfBygg["Address__City__s"]?.ToString() != b.ByggCity.Trim().Replace("  ", " ") || sfBygg["Address__PostalCode__s"]?.ToString() != b.ByggZipcode.Replace("  ", " "))
+                    {
+                        Dictionary<string, string> updateFields = new Dictionary<string, string>
+                        {
+                            { "Address__Street__s", b.ByggAddr.Trim().Replace("  ", " ") },
+                            { "Address__City__s", b.ByggCity.Trim().Replace("  ", " ") },
+                            { "Address__PostalCode__s", b.ByggZipcode.Trim().Replace("  ", " ") }
+                        };
+
+                        //LogHelper.WriteLine($"Redan uppdaterad, men med andra uppgifter. I SalesForce: '{sfBygg["Address__Street__s"]?.ToString()}. {sfBygg["Address__PostalCode__s"]?.ToString()} {sfBygg["Address__City__s"]?.ToString()}'. I Fokus: '{b.ByggAddr}, {b.ByggZipcode} {b.ByggCity}'. SKA VI UPPDATERA?");
+                        //Utilities.PatchDataToSalesForce("Location", existing.ByggSfId, updateFields, sfToken, envurl, ocpKey);
+                    }
+
+
+                    // Dim byggRes As ResultBygg = New ResultBygg
+                    byggRes.ErrMsg = $"Redan uppdaterad, men med andra uppgifter. I SalesForce: '{sfBygg["Address__Street__s"]?.ToString()}. {sfBygg["Address__PostalCode__s"]?.ToString()} {sfBygg["Address__City__s"]?.ToString()}'. I Fokus: '{b.ByggAddr}, {b.ByggZipcode} {b.ByggCity}'. SKA VI UPPDATERA?";
+                    byggRes.ByggSfID = existing.ByggSfId;
+                    // Return byggRes
+                    byggene.Add(byggRes);
+                    continue;
+                }
+
+                //LogHelper.WriteLine($" Creating : - {b.ByggAddr} - {b.FP}");
+
+
+                if (account is null)
+                {
+                    if (envStr == "TEST")
+                    {
+                        b.AccountId = "001UB00000XSQ7rYAH";
+                        b.ExternalId = "A-030502";
+                    }
+                    else
+                    {
+                        b.AccountId = "001Sh00000g69YPIAY";
+                        b.ExternalId = "A-013039";
+                    }
+                }
+                // b.ErrMsg = "Account not found"
+                // SaveByggRecord(conn, b)
+                // Continue For
+                else
+                {
+                    b.AccountId = account.Id;
+                    b.ExternalId = account.ExternalID__c;
+                }
+
+                try
+                {
+                    LogHelper.WriteLine($"Nytt bygg i Salesforce: {b.ByggAddr}, {b.ByggZipcode} {b.ByggCity}");
+                    //continue;
+
+
+                    var response = PostBuildingAsync(sfToken, b, buildOwnerId, ocpKey, envurl).GetAwaiter().GetResult();
+
+                    var locationItem = response.compositeResponse.FirstOrDefault(x => x.referenceId == "refLocation");
+
+                    // If locationItem IsNot Nothing Then
+                    // Dim id = locationItem.body.GetProperty("id").GetString()
+                    // b.ByggSfId = id
+                    // End If
+
+                    // b.AccountId = account.Id
+                    // b.ExternalId = account.ExternalID__c
+                    // b.ErrMsg = Nothing
+                    if (locationItem is not null)
+                    {
+
+                        // ✅ Sjekk HTTP-status per subrequest
+                        if (locationItem.httpStatusCode >= 200 && locationItem.httpStatusCode < 300)
+                        {
+
+                            JsonElement idProp;
+
+                            if (locationItem.body.TryGetProperty("id", out idProp))
+                            {
+                                b.ByggSfId = idProp.GetString();
+                                b.ErrMsg = null;
+                                byggRes.ByggSfID = b.ByggSfId;
+                                byggRes.ErrMsg = null;
+                                byggene.Add(byggRes);
+                            }
+                        }
+
+                        else
+                        {
+                            // ❌ Salesforce returnerte feil (f.eks 400)
+                            string errorMsg = $"SF feil ({locationItem.httpStatusCode})";
+
+                            if (locationItem.body.ValueKind == JsonValueKind.Array && locationItem.body.GetArrayLength() > 0)
+                            {
+
+                                var firstError = locationItem.body[0];
+                                JsonElement msgProp;
+
+                                if (firstError.TryGetProperty("message", out msgProp))
+                                {
+                                    errorMsg += ": " + msgProp.GetString();
+                                }
+                            }
+
+                            b.ErrMsg = errorMsg;
+                            byggRes.ByggSfID = null;
+                            byggRes.ErrMsg = b.ErrMsg;
+                            byggene.Add(byggRes);
+                        }
+                    }
+                    else
+                    {
+                        b.ErrMsg = "Composite response mangler refLocation";
+                    }
+                }
+
+                catch (Exception ex)
+                {
+                    b.ErrMsg = ex.Message;
+                }
+
+                //Ta bort nu för att testa
+                //SaveByggRecord(conn, b);
 
             }
             return byggene;

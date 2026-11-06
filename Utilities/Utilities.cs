@@ -1,3 +1,10 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.VisualBasic;
+using Microsoft.VisualBasic.CompilerServices;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -11,13 +18,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Transactions;
 using System.Xml.Linq;
-using Microsoft.Data.SqlClient;
-using Microsoft.VisualBasic;
-using Microsoft.VisualBasic.CompilerServices;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
 
 namespace MigrateFokusToSF
 {
@@ -57,10 +59,20 @@ namespace MigrateFokusToSF
             return result;
         }
 
-
-
-        public static JArray GetDataFromSalesforce(string soql, string token, string ocpkey, string apiurl)
+        public static void PostDataToSqlServer(SqlConnection conn, string sql)
         {
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                cmd.ExecuteScalar();
+            }
+        }
+
+
+        public static List<JObject> GetDataFromSalesforce(string soql, string token, string ocpkey, string apiurl)
+        {
+            List<JObject> allRecords = new List<JObject>();
+
             using (var client = new HttpClient())
             {
                 // === HEADERS ===
@@ -72,20 +84,49 @@ namespace MigrateFokusToSF
 
                 string url = $"{apiurl}/salesforce/v1/query/?q=" + soql;
 
-                string responseJson = client.GetStringAsync(url).Result;
-                var jo = JObject.Parse(responseJson);
 
-                // PowerShell: if ($response.count -gt 0) { return $response.records }
-                JArray records = jo["records"] as JArray;
-
-                if (records is not null && records.Count > 0)
+                while (!string.IsNullOrWhiteSpace(url))
                 {
-                    return records;
+                    var response = client.GetAsync(url).GetAwaiter().GetResult();
+                    string responseJson = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        throw new Exception($"Kunne ikke hente Salesforce-brukere: {responseJson}");
+                    }
+
+                    var jo = JObject.Parse(responseJson);
+
+                    if (jo["records"] is JArray records)
+                    {
+                        allRecords.AddRange(records.OfType<JObject>());
+                    }
+
+                    bool done = (bool)jo["done"]?.Value<bool>();
+
+                    if (done)
+                    {
+                        url = null;
+                    }
+                    else
+                    {
+                        url = jo["nextRecordsUrl"]?.ToString();
+
+                        if (string.IsNullOrWhiteSpace(url))
+                        {
+                            url = null;
+                        }
+                        else
+                        {
+                            url = MigrateAccount.BuildNextSalesforceUrl($"{apiurl}/salesforce/v1", url);
+                        }
+                    }
+
+
                 }
+                return allRecords;
+
             }
-
-            return null;
-
         }
 
         public static JObject GetDataFromSalesforceById(string table, string id, string token, string ocpkey, string apiurl)
@@ -93,18 +134,25 @@ namespace MigrateFokusToSF
             using (var client = new HttpClient())
             {
                 // === HEADERS ===
-                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
-                client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                try
+                {
+                    client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+                    client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-                // 👇 VIKTIG: Authorization SKAL settes slik
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    // 👇 VIKTIG: Authorization SKAL settes slik
+                    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-                string url = $"{apiurl}/salesforce/v1/sobjects/{table}/{id}";
+                    string url = $"{apiurl}/salesforce/v1/sobjects/{table}/{id}";
 
-                string responseJson = client.GetStringAsync(url).Result;
-                var jo = JObject.Parse(responseJson);
+                    string responseJson = client.GetStringAsync(url).Result;
+                    var jo = JObject.Parse(responseJson);
 
-                return jo;
+                    return jo;
+                }
+                catch(Exception ex)
+                {
+                    return null;
+                }
             }
         }
 
@@ -117,7 +165,6 @@ namespace MigrateFokusToSF
             }
 
             var requests = new List<object>();
-
 
             requests.Add(new
             {
@@ -238,6 +285,83 @@ namespace MigrateFokusToSF
                     .GetString();
 
                 return id;
+            }
+        }
+
+        public static string PostDataToSalesForce(List<object> compositeRequests, string token, string apiUrl, string ocpKey)
+        {
+            if (compositeRequests is null || compositeRequests.Count == 0)
+                return null;
+
+            var payload = new
+            {
+                allOrNone = false,
+                compositeRequest = compositeRequests
+            };
+
+            using (var client = new HttpClient())
+            {
+                client.DefaultRequestHeaders.Add("Authorization", token);
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+
+                string json = JsonConvert.SerializeObject(payload);
+                var response = client.PostAsync($"{apiUrl.TrimEnd('/')}/salesforce/v1/composite", new StringContent(json, Encoding.UTF8, "application/json")).Result;
+                string responseJson = response.Content.ReadAsStringAsync().Result;
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    LogHelper.WriteLine($"Composite POST feilet: {response.StatusCode} {responseJson}");
+                    return null;
+                }
+
+                return responseJson;
+            }
+        }
+
+        public static bool DeleteDataFromSalesforce(string table, string id, string token, string apiUrl, string ocpKey)
+        {
+
+            if (string.IsNullOrEmpty(id))
+            {
+                LogHelper.WriteLine($"Id saknas.");
+                return false;
+            }
+
+            var requests = new List<object>();
+
+
+            requests.Add(new
+            {
+                @method = "DELETE",
+                url = $"/services/data/v62.0/sobjects/{table}/{id}",
+                referenceId = $"{table.ToLower()}_{id}"
+            });
+
+            var payload = new
+            {
+                allOrNone = true,
+                compositeRequest = requests
+            };
+
+            using (var client = new HttpClient())
+            {
+
+                client.DefaultRequestHeaders.Add("Authorization", token);
+                client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+
+                string json = JsonConvert.SerializeObject(payload);
+
+                var resp = client.PostAsync($"{apiUrl}/salesforce/v1/composite", new StringContent(json, Encoding.UTF8, "application/json")).Result;
+
+                string respJson = resp.Content.ReadAsStringAsync().Result;
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    LogHelper.WriteLine($"DELETE feilet: {resp.StatusCode} {respJson}");
+                    return false;
+                }
+
+                return true;
             }
         }
 
@@ -412,6 +536,32 @@ namespace MigrateFokusToSF
 
             if (string.IsNullOrEmpty(returnval))
                 return "-";
+            return returnval;
+        }
+
+        public static string? GetJsonStringOrNull(JsonElement element, params string[] properties)
+        {
+            JsonElement current = element;
+
+            foreach (var property in properties)
+            {
+                if (current.ValueKind != JsonValueKind.Object ||
+                    !current.TryGetProperty(property, out current))
+                {
+                    return null;
+                }
+
+                if (current.ValueKind == JsonValueKind.Null ||
+                    current.ValueKind == JsonValueKind.Undefined)
+                {
+                    return null;
+                }
+            }
+
+            string returnval = current.ValueKind == JsonValueKind.String ? current.GetString() : current.ToString();
+
+            if (string.IsNullOrEmpty(returnval))
+                return null;
             return returnval;
         }
 

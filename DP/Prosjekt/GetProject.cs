@@ -67,12 +67,7 @@ namespace MigrateFokusToSF
 
         }
 
-        public class SfLocationInfo
-        {
-            public string LocationId { get; set; }
-            public string LocationType { get; set; }
-        }
-        public static SfLocationInfo GetWorkOrderLocations(string apiUrl, string sfToken, string ocpKey, string workOrderId)
+        public static string GetWorkOrderLineItemNumber(string apiUrl, string sfToken, string ocpKey, string workOrderId)
         {
 
             using (var client = new HttpClient())
@@ -81,7 +76,46 @@ namespace MigrateFokusToSF
                 client.DefaultRequestHeaders.Add("Authorization", sfToken);
                 client.DefaultRequestHeaders.Add("Ocp-Apim-Subscription-Key", ocpKey);
 
-                string soql = $"SELECT LocationId,Location.LocationType FROM workorder where WorkOrderNumber = '{workOrderId}'";
+                string soql = $"SELECT Id FROM WorkOrderLineItem WHERE ExternalID__c='{workOrderId}'";
+
+                string url = apiUrl + "/salesforce/v1/query?q=" + Uri.EscapeDataString(soql);
+
+                var resp = client.GetAsync(url).GetAwaiter().GetResult();
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    throw new Exception("Salesforce query failed");
+                }
+
+                string json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                var obj = JObject.Parse(json);
+
+                if (obj["totalSize"].ToObject<int>() == 0)
+                {
+                    return null;
+                }
+
+                return obj["records"][0]["Id"].ToString();
+
+            }
+
+        }
+
+        public class SfLocationInfo
+        {
+            public string LocationId { get; set; }
+            public string LocationType { get; set; }
+        }
+        public static SfLocationInfo GetWorkOrderLocations(string apiUrl, string sfToken, string ocpKey, string sfProjectId)
+        {
+
+            using (var client = new HttpClient())
+            {
+
+                client.DefaultRequestHeaders.Add("Authorization", sfToken);
+                client.DefaultRequestHeaders.Add("Ocp-Apim-Subscription-Key", ocpKey);
+
+                string soql = $"SELECT LocationId,Location.LocationType FROM workorder where WorkOrderNumber = '{sfProjectId}'";
 
                 string url = apiUrl + "/salesforce/v1/query?q=" + Uri.EscapeDataString(soql);
 
@@ -242,12 +276,11 @@ namespace MigrateFokusToSF
             }
 
         }
-        public static object UpdateProjectsToDp(SqlConnection conn, string sfToken, string ocpkey, string apiurl, string dep)
+        public static object UpdateProjectsToDp(SqlConnection conn, string sfToken, string ocpkey, string apiurl, string dep, string specielleProsjekt)
         {
             try
             {
-                string proarr = null; // "21009018" 
-                var Projects = LocalProjects.GetSfProjectsByDep(conn, dep, proarr);
+                var Projects = LocalProjects.GetSfProjectsByDep(conn, dep, specielleProsjekt);
                 foreach (var pro in Projects)
                 {
                     LogHelper.WriteLine($"{pro.CostCentreId} - {pro.ProjectId} - {pro.Name}");
@@ -339,7 +372,6 @@ namespace MigrateFokusToSF
 
                         if (buildingObj["buildingType"] is null || buildingObj["buildingType"].Type == JTokenType.Null || string.IsNullOrEmpty(buildingObj["buildingType"].ToString()))
                         {
-
                             if (!string.IsNullOrWhiteSpace(newBuildingType))
                             {
                                 buildingObj["buildingType"] = newBuildingType;
@@ -508,6 +540,71 @@ namespace MigrateFokusToSF
             }
             return null;
         }
+        public static object UpdateWorkOrdersToDp(SqlConnection conn, string sfToken, string ocpkey, string apiurl, string dep, string specielleProsjekt)
+        {
+            try
+            {
+                var projects = LocalProjects.GetSfProjectsAndWorkordersByDep(conn, dep, specielleProsjekt);
+                foreach (var pro in projects)
+                {
+                    //if (pro.ProjectId != "21001784")
+                    //    continue;
+
+                    foreach (var wor in pro.WorkOrders)
+                    {
+                        LogHelper.WriteLine($"{wor.WorkorderId} - {wor.WorkorderName} ({pro.Name})");
+                        var dpWorkOrderJson = GetDPWorkOrderJson(wor.WorkorderId, ocpkey, sfToken, apiurl);
+
+                        var root = dpWorkOrderJson?.OfType<JObject>().FirstOrDefault();
+                        if (root is null)
+                        {
+                            LogHelper.WriteLine($"Noupdate to dP: {wor.WorkorderId} - {wor.WorkorderName}, wo not found in Dataplattformen");
+                            continue;
+                        }
+
+                        bool hasChanged = ProjectdataToDataplattform.UpdateExternalSystems(root, wor.WorkorderId);
+
+                        string token2 = MigrateAccount.GetSalesforceTokenProd();
+                        string sfWorkOrderId = GetWorkOrderLineItemNumber(apiurl, token2, ocpkey, wor.WorkorderId);
+                        if (!string.IsNullOrEmpty(sfWorkOrderId))
+                        {
+                            try
+                            {
+                                Utilities.PostDataToSqlServer(conn, $"UPDATE tbl_sf_workorders SET sf_workorderid = '{sfWorkOrderId}' WHERE id='{wor.Id}'");
+                            }
+                            catch (Exception ex)
+                            {
+                                LogHelper.WriteLine($"Kunde inte uppdatera tbl_sf_workorder med salesforceId {wor.WorkorderId}: {ex.Message}");
+                            }
+                        }
+
+                        if (hasChanged)
+                        {
+                            LogHelper.WriteLine($"Update to dP: {pro.ProjectId}-{pro.Name} - {wor.WorkorderId}-{wor.WorkorderName}");
+                            string utcNow = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ");
+
+                            root["updatedBy"] = "FokusMigration_NoEvent";
+                            root["updatedAtUtc"] = utcNow;
+                            root["UpsertedBy"] = "FokusMigration_NoEvent";
+                            root["UpsertedAtUtc"] = utcNow;
+
+                            string body = root.ToString(Newtonsoft.Json.Formatting.None);
+                            bool ok = Put_WorkorderAsync(body, sfToken, ocpkey, apiurl);
+                        }
+                        else
+                        {
+                            LogHelper.WriteLine($"No changes and No update to dP: {pro.ProjectId}-{pro.Name} - {wor.WorkorderId}-{wor.WorkorderName}.");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogHelper.WriteLine(ex.Message);
+            }
+            return null;
+        }
+
         private static string MapBuildingType(string input)
         {
 
@@ -619,9 +716,92 @@ namespace MigrateFokusToSF
             }
 
         }
+        public static bool Put_WorkorderAsync(string w_body, string w_token, string ocpkey, string apiurl)
+        {
+
+            try
+            {
+                // Finn URL fra keys (customer_put)
+
+                string url = $"{apiurl}/workorderdataplatform/v1/WorkOrders/Upsert";
+
+                using (var client = new HttpClient())
+                {
+
+                    // Headers (1–1)
+                    client.DefaultRequestHeaders.Clear();
+                    client.DefaultRequestHeaders.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", ocpkey);
+                    client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + w_token);
+
+                    var content = new StringContent(w_body, Encoding.UTF8, "application/json");
+
+                    // PUT
+                    var response = client.PutAsync(url, content).Result;
+
+                    response.EnsureSuccessStatusCode();
+
+                    // Les respons (samme som Invoke-RestMethod)
+                    string responseJson = response.Content.ReadAsStringAsync().Result;
+
+                    // Parse respons (for å hente id hvis ønskelig)
+                    var json = JObject.Parse(responseJson);
+                    string lv_Tag = json["id"]?.ToString();
+
+                    return true;
+                }
+            }
+
+            catch (System.Net.WebException ex)
+            {
+                LogHelper.WriteLine(ex.Message);
+                return false;
+            }
+
+            catch (Exception ex)
+            {
+                LogHelper.WriteLine(ex.ToString());
+                return false;
+            }
+
+        }
         public static JArray GetDPProjectJson(string id, string ocpkey, string token, string url)
         {
             string uri = url + "/projectdataplatform/v1/Projects?ProjectId=" + id;
+            try
+            {
+
+
+                using (var client = new HttpClient())
+                {
+
+                    // client.DefaultRequestHeaders.Clear()
+                    // client.DefaultRequestHeaders.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", ocpkey)
+                    // client.DefaultRequestHeaders.TryAddWithoutValidation("Ocp-Apim-Trace", "true")
+                    // client.DefaultRequestHeaders.TryAddWithoutValidation("api-version", "1")
+                    client.DefaultRequestHeaders.Clear();
+                    client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+                    client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+                    string responseJson = client.GetStringAsync(uri).Result;
+
+                    // Samme som Invoke-RestMethod → PowerShell-object
+                    var result = JArray.Parse(responseJson);
+                    return result;
+                    // Dim result As JObject =
+                    // JObject.Parse(responseJson)
+
+                    // Return result
+                }
+            }
+            catch (Exception ex)
+            {
+                LogHelper.WriteLine(ex.Message);
+            }
+            return null;
+        }
+        public static JArray GetDPWorkOrderJson(string id, string ocpkey, string token, string url)
+        {
+            string uri = url + "/workorderdataplatform/v1/Workorders?WorkorderId=" + id;
             try
             {
 

@@ -86,7 +86,8 @@ namespace MigrateFokusToSF
                 uri += $"?ProjectId={projectId}";
             }
 
-            string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id" };
+            string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id", "externalSystems", "relatedValues", "building" };
+            //string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id" };
             var dt = new DataTable("dp_projects_staging");
             foreach (var col in cols)
                 dt.Columns.Add(col, typeof(string));
@@ -229,17 +230,17 @@ SELECT @@ROWCOUNT;";
             return saved;
         }
 
-        public async static Task<int> GetDpProjectsToLocalAsync_CostCenter(SqlConnection conn, string token, string baseUrl, string costCenterId, string projectId = null)
+        public async static Task<int> GetDpProjectsToLocalAsync_CostCenter(SqlConnection conn, string token, string baseUrl, string ocpkey, string specielltProsjekt, string costCenterId = null)
         {
             var client = new HttpClient();
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", "6a375ff4e6fa4a6483275c44bfbdf04b");
+            client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
             string baseUri = $"{baseUrl.TrimEnd('/')}/projectdataplatform/v1/Projects";
             string uri = baseUri;
-            if (!string.IsNullOrEmpty(projectId))
-                uri += $"?ProjectId={projectId}";
+            if (!string.IsNullOrEmpty(specielltProsjekt))
+                uri += $"?ProjectId={specielltProsjekt}";
 
             string[] cols = new[] { "projectId", "name", "type", "parentProjectId", "costCentreId", "category1Id", "productType", "companyId", "projectManagerEmployeeNr", "sellerId", "projectDuration_createdAt", "dateFrom", "dateTo", "completedDate", "customerInfoId", "customerReference", "status", "buildingId", "contract", "id", "externalSystems", "relatedValues", "building" };
             var projects = new List<Dictionary<string, object>>();
@@ -249,7 +250,9 @@ SELECT @@ROWCOUNT;";
             var sw = Stopwatch.StartNew();
             int page = 0;
 
-            LogHelper.WriteLine($"GetDpProjectsToLocalAsync_CostCenter: Starter henting av prosjekter for {costCenterId}...");
+            Utilities.PostDataToSqlServer(conn, $"DELETE FROM tbl_dp_projects /* tbl_dp_projects_costcenter */  WHERE {(string.IsNullOrEmpty(costCenterId) ? "1=1" : $"costCentreId = '{costCenterId}'")}");
+
+            LogHelper.WriteLine($"GetDpProjectsToLocalAsync_CostCenter: Starter henting av prosjekter for {costCenterId ?? "alle koststeder" }...");
 
             var response = await client.GetAsync(uri);
             response.EnsureSuccessStatusCode();
@@ -263,7 +266,7 @@ SELECT @@ROWCOUNT;";
                 page += 1;
                 foreach (JObject p in data)
                 {
-                    if (!string.Equals(p["costCentreId"]?.ToString(), costCenterId, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(costCenterId) && p["costCentreId"]?.ToString() != costCenterId)
                         continue;
 
                     projects.Add(new Dictionary<string, object>
@@ -318,13 +321,16 @@ SELECT @@ROWCOUNT;";
 
             using (var deleteCommand = conn.CreateCommand())
             {
+                string sql = costCenterId != null
+                    ? $"DELETE FROM tbl_dp_projects /* tbl_dp_projects_costcenter */  WHERE costCentreId = '{costCenterId}'"
+                    : "DELETE FROM tbl_dp_projects /* tbl_dp_projects_costcenter */ ";
                 deleteCommand.Transaction = transaction;
-                deleteCommand.CommandText = "DELETE FROM tbl_dp_projects_costcenter WHERE costCentreId = @costCentreId";
-                deleteCommand.Parameters.AddWithValue("@costCentreId", costCenterId);
+                deleteCommand.CommandText = sql;
                 deleteCommand.ExecuteNonQuery();
             }
 
-            const string insertSql = @"INSERT INTO tbl_dp_projects_costcenter (
+            string tbl = costCenterId != null ? "tbl_dp_projects /* tbl_dp_projects_costcenter */ " : "tbl_dp_projects";
+            string insertSql = @"INSERT INTO " + tbl + @" (
                                     projectId, name, type, parentProjectId, costCentreId, category1Id, productType, companyId,
                                     projectManagerEmployeeNr, sellerId, projectDuration_createdAt, dateFrom, dateTo, completedDate,
                                     customerInfoId, customerReference, status, buildingId, contract, id,
@@ -345,8 +351,16 @@ SELECT @@ROWCOUNT;";
                 {
                     insertCommand.Parameters.Clear();
                     foreach (string column in cols)
+                    {   
                         insertCommand.Parameters.AddWithValue("@" + column, project[column] ?? DBNull.Value);
-                    insertCommand.ExecuteNonQuery();
+                    }
+                    try{
+                        insertCommand.ExecuteNonQuery();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogHelper.WriteLine($"Error inserting project {project["projectId"]}: {ex.Message}");
+                    }
                 }
             }
 
@@ -359,11 +373,11 @@ SELECT @@ROWCOUNT;";
         /// Optimerad parallell version av GetDpProjectsToLocalAsync. Hämtar upp till 5 sidor samtidigt
         /// istället för sekventiellt. Ger exakt samma slutresultat men mycket snabbare.
         /// </summary>
-        public async static Task<int> GetDpProjectsToLocalAsyncParallel(SqlConnection conn, string token, string baseUrl, string projectId = null, string costCentreId = null, int maxParallelRequests = 5)
+        public async static Task<int> GetDpProjectsToLocalAsyncParallel(SqlConnection conn, string token, string ocpkey, string baseUrl, string projectId = null, string costCentreId = null, int maxParallelRequests = 5)
         {
             var client = new HttpClient();
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", "6a375ff4e6fa4a6483275c44bfbdf04b");
+            client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
             string baseUri = $"{baseUrl.TrimEnd('/')}/projectdataplatform/v1/Projects";
@@ -602,7 +616,7 @@ SELECT @@ROWCOUNT;";
             return (continuationToken, data, nextToken);
         }
 
-        private readonly static string[] DpWorkorderCols = new[] { "building", "category1", "companyId", "customerId", "contactpoints", "costCenter", "createdAtUtc", "createdBy", "customerInformation", "dates", "eTag", "id", "productType", "projectId", "projectManagerId", "projectType", "salesforceStatus", "status", "sva", "timesheetCompletionDate", "updatedAtUtc", "updatedBy", "workorderId", "workorderName", "row_hash" };
+        private readonly static string[] DpWorkorderCols = new[] { "building", "category1", "companyId", "customerId", "contactpoints", "costCenter", "createdAtUtc", "createdBy", "customerInformation", "dates", "eTag", "id", "productType", "projectId", "projectManagerId", "projectType", "salesforceStatus", "status", "sva", "timesheetCompletionDate", "updatedAtUtc", "updatedBy", "workorderId", "workorderName", "row_hash", "externalSystems" };
 
         /// <summary>
     /// Henter ALLE workorders fra dP (paginert) og skriver til tbl_dP_Workorders. Samler hele settet
@@ -799,7 +813,7 @@ SELECT @@ROWCOUNT;";
             return "Ok";
 
         }
-        public static string GetDPWorkOrdersForCostCenter(string ocpkey2, string token2, string url2, SqlConnection sqliteConnection, string costCenterId, int companyid2 = 210)
+        public static string GetDPWorkOrdersForCostCenter(string ocpkey2, string token2, string url2, string ocpkey_dp, SqlConnection conn, string costCenterId, string specielltProsjekt, int companyid2 = 210)
         {
             try
             {
@@ -810,11 +824,21 @@ SELECT @@ROWCOUNT;";
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token2);
 
                 string baseUri = $"{url2}/workorderdataplatform/v1/Workorders?maxPageSize=3000&CompanyId={companyid2}";
+                if (!string.IsNullOrEmpty(costCenterId))
+                {
+                    baseUri += $"&CostCenterId={costCenterId}";
+                }
+                if (!string.IsNullOrEmpty(specielltProsjekt))
+                {
+                    baseUri += $"&ProjectId={specielltProsjekt}";
+                }
                 string uri = baseUri;
                 int page = 1;
                 long msFetch = 0L;
                 var sw = Stopwatch.StartNew();
                 var workorders = new List<Dictionary<string, object>>();
+
+                Utilities.PostDataToSqlServer(conn, $"DELETE FROM tbl_dP_Workorders /* tbl_dP_Workorders_CostCenter */  WHERE {(string.IsNullOrEmpty(costCenterId) ? "1=1" : $"costCenter = '{costCenterId}'")}");
 
                 LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: Starter henting av alle workorders for {costCenterId}...");
 
@@ -833,7 +857,7 @@ SELECT @@ROWCOUNT;";
                     foreach (JObject wo in items)
                     {
                         string workOrderCostCenter = wo["costCenter"]?.ToString();
-                        if (!string.IsNullOrEmpty(workOrderCostCenter) && workOrderCostCenter != costCenterId)
+                        if (!string.IsNullOrEmpty(costCenterId) && workOrderCostCenter != costCenterId)
                             continue;
 
                         string customerId = null;
@@ -865,6 +889,7 @@ SELECT @@ROWCOUNT;";
                             ["customerInformation"] = Normalize(wo["customerInformation"]),
                             ["dates"] = Normalize(wo["dates"]),
                             ["eTag"] = Normalize(wo["eTag"]),
+                            ["externalSystems"] = Normalize(wo["externalSystems"]),
                             ["id"] = wo["id"]?.ToString(),
                             ["productType"] = Normalize(wo["productType"]),
                             ["projectId"] = Normalize(wo["projectId"]),
@@ -892,29 +917,22 @@ SELECT @@ROWCOUNT;";
                 LogHelper.WriteLine($"GetDPWorkOrdersForCostCenter: Henting ferdig. {workorders.Count} workorders skal lagres.");
                 var swSave = Stopwatch.StartNew();
 
-                using var transaction = sqliteConnection.BeginTransaction();
-                using (var deleteCommand = sqliteConnection.CreateCommand())
-                {
-                    deleteCommand.Transaction = transaction;
-                    deleteCommand.CommandText = "DELETE FROM tbl_dp_workorders_costcenter WHERE costCenter = @costCenter";
-                    deleteCommand.Parameters.AddWithValue("@costCenter", costCenterId);
-                    deleteCommand.ExecuteNonQuery();
-                }
+                using var transaction = conn.BeginTransaction();
 
-                const string insertSql = @"INSERT INTO tbl_dp_workorders_costcenter (
+                const string insertSql = @"INSERT INTO tbl_dP_Workorders /* tbl_dP_Workorders_CostCenter */  (
                                             building, category1, companyId, customerId, contactpoints, costCenter,
-                                            createdAtUtc, createdBy, customerInformation, dates, eTag, id,
+                                            createdAtUtc, createdBy, customerInformation, dates, eTag, externalSystems, id,
                                             productType, projectId, projectManagerId, projectType, salesforceStatus,
                                             status, sva, timesheetCompletionDate, updatedAtUtc, updatedBy, workorderId,
                                             workorderName, row_hash)
                                         VALUES (
                                             @building, @category1, @companyId, @customerId, @contactpoints, @costCenter,
-                                            @createdAtUtc, @createdBy, @customerInformation, @dates, @eTag, @id,
+                                            @createdAtUtc, @createdBy, @customerInformation, @dates, @eTag, @externalSystems, @id,
                                             @productType, @projectId, @projectManagerId, @projectType, @salesforceStatus,
                                             @status, @sva, @timesheetCompletionDate, @updatedAtUtc, @updatedBy, @workorderId,
                                             @workorderName, @row_hash);";
 
-                using (var insertCommand = sqliteConnection.CreateCommand())
+                using (var insertCommand = conn.CreateCommand())
                 {
                     insertCommand.Transaction = transaction;
                     insertCommand.CommandText = insertSql;
@@ -924,7 +942,9 @@ SELECT @@ROWCOUNT;";
                     {
                         insertCommand.Parameters.Clear();
                         foreach (string column in DpWorkorderCols)
+                        {
                             insertCommand.Parameters.AddWithValue("@" + column, workorder[column] ?? DBNull.Value);
+                        }
                         insertCommand.ExecuteNonQuery();
                     }
                 }

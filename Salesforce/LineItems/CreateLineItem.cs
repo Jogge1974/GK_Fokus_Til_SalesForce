@@ -935,7 +935,7 @@ WHEN NOT MATCHED THEN INSERT (
             {
                 ln2 += 1;
 
-                //if (ln2 < 216)
+                //if (ln2 < 143)
                 //{
                 //    continue;
                 //}
@@ -945,8 +945,8 @@ WHEN NOT MATCHED THEN INSERT (
                 //    token = getToken();
                 //    start = DateTime.UtcNow;
                 //}
-                // 🔄 Refresh Salesforce-token vart 50:e kontrakt
-                if (ln2 % 50 == 0)
+                // 🔄 Refresh Salesforce-token vart 25:e kontrakt
+                if (ln2 % 25 == 0)
                 {
                     token = MigrateAccount.GetSalesforceTokenProd();
                 }
@@ -1030,12 +1030,19 @@ WHEN NOT MATCHED THEN INSERT (
 
                         if (sfLineItem != null)
                         {
+                            if(sfLineItem.assetid == null)
+                            {
+                                LogHelper.WriteLine($"Contract: {contract.name} {contract.OrderNumber__c} - Avtalslinje {cost.T13Name} har ingen Asset");
+                                continue;
+                            }
+
                             var asset = GetSfAssetRecord(conn, lineItem.ASSET_ID);
                             string assetId = asset.asset_sf_id;
 
-                            if (assetId == null) {   // - kan vi ta reda på det och uppdatera?
-                                List<SalesforceAsset> sfassets= sfAssets.GetSalesforceAsset(lineItem.OWNER_ASSET_NUM, asset.LocationId, token, ocpkey, apiurl);
-                                if(sfassets != null && sfassets.Count == 1)
+                            if (assetId == null)
+                            {   // - kan vi ta reda på det och uppdatera?
+                                List<SalesforceAsset> sfassets = sfAssets.GetSalesforceAsset(lineItem.OWNER_ASSET_NUM, asset.LocationId, token, ocpkey, apiurl);
+                                if (sfassets != null && sfassets.Count == 1)
                                 {
                                     assetId = sfassets.First().Id;
                                     sfAssets.UpdateLocalAssetSalesForceId(conn, lineItem.ASSET_ID, assetId);
@@ -1214,7 +1221,12 @@ WHEN NOT MATCHED THEN INSERT (
 
             List<SiebelAgreementItemCostRow> costLines = GetSiebelAgreementItemsCost(oracleConn, new[] { ln.LN_ROW_ID });
 
-            if(costLines.Count == 0)
+            if(ln.LN_ROW_ID == "1-I7O93K")
+            {
+                ln.LN_ROW_ID = "1-I7O93K";
+            }
+
+            if (costLines.Count == 0)
             {
                 //Testa och se om det är en föräldralös
                 costLines = GetSiebelAgreementItemsCostOneRow(oracleConn, ln.LN_ROW_ID);
@@ -1439,6 +1451,9 @@ WHEN NOT MATCHED THEN INSERT (
 
                 }
 
+                if((sfProduct ?? "") != (productid ?? ""))
+                    LogHelper.WriteLine($"Produkt ändrad från: {sfProduct} -> {productid}. Ändring av produkt är inte tillåtet. Ingen produktuppdatering av denna ContractLineItem kan göras.");
+
                 // ---------------------------------
                 // 3 COMPOSITE PATCH
                 // ---------------------------------
@@ -1469,7 +1484,8 @@ WHEN NOT MATCHED THEN INSERT (
                                                                     )
                                                                )
                                                 )
-                                             ); 
+                                             );
+                    string compositestring = compositeBody.ToString();
                 }
 
 

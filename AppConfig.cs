@@ -291,6 +291,29 @@ namespace MigrateFokusToSF
             return val.Value<string>();
         }
 
+        public static string Unit4BaseUrl(string environment) => GetUnit4Setting(environment, "BaseUrl");
+
+        public static string Unit4Username(string environment) => GetUnit4Setting(environment, "Username");
+
+        public static string Unit4Password(string environment) => GetUnit4Setting(environment, "Password");
+
+        private static string GetUnit4Setting(string environment, string name)
+        {
+            string environmentKey = string.Equals(environment, "TEST", StringComparison.OrdinalIgnoreCase)
+                ? "Test"
+                : string.Equals(environment, "PROD", StringComparison.OrdinalIgnoreCase)
+                    ? "Prod"
+                    : null;
+
+            if (environmentKey is null)
+                throw new Exception($"Okänd Unit4-miljö '{environment}'. Använd TEST eller PROD.");
+
+            string value = Settings()["Unit4"]?[environmentKey]?[name]?.Value<string>();
+            if (string.IsNullOrWhiteSpace(value))
+                throw new Exception($"Mangler 'Unit4:{environmentKey}:{name}' i appsettings.json");
+            return value;
+        }
+
         /// <summary>
     /// Henter WorkType-mapping for valgt miljø (TEST/PROD).
     /// / Gets WorkType mapping for the environment.

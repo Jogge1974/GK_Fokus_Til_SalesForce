@@ -16,15 +16,15 @@ namespace MigrateFokusToSF
         }
 
         public static void Update(SqlConnection conn, string dep, string sfToken, string sfApiUrl, string sfOcpKey,
-            string dpToken, string dpApiUrl, string dpOcpKey)
+            string dpToken, string dpApiUrl, string dpOcpKey, string specielleProsjekt)
         {
-            var projects = LocalProjects.GetSfProjectsByDep(conn, dep, null);
+            var projects = LocalProjects.GetSfProjectsByDep(conn, dep, specielleProsjekt);
 
             foreach (var project in projects)
             {
                 if (string.IsNullOrWhiteSpace(project.ProjectId) || string.IsNullOrWhiteSpace(project.SfProjectId))
                 {
-                    LogHelper.WriteLine($"Noupdate to dP: {project.CostCentreId} - {project.ProjectId} - {project.Name}, missing project or WorkOrder id");
+                    LogHelper.WriteLine($"{project.ProjectId} - {project.Name}, missing project or WorkOrder id. No Update!");
                     continue;
                 }
 
@@ -33,7 +33,7 @@ namespace MigrateFokusToSF
                     var workOrder = GetSalesforceWorkOrder(sfApiUrl, sfToken, sfOcpKey, project.SfProjectId);
                     if (workOrder is null)
                     {
-                        LogHelper.WriteLine($"Noupdate to dP: {project.CostCentreId} - {project.ProjectId} - {project.Name}, WorkOrder not found in Salesforce");
+                        LogHelper.WriteLine($"{project.ProjectId} - {project.Name}, WorkOrder not found in Salesforce. No Update!");
                         continue;
                     }
 
@@ -41,14 +41,17 @@ namespace MigrateFokusToSF
                     var root = dpProjects?.OfType<JObject>().FirstOrDefault();
                     if (root is null)
                     {
-                        LogHelper.WriteLine($"Noupdate to dP: {project.CostCentreId} - {project.ProjectId} - {project.Name}, project not found in Dataplattformen");
+                        LogHelper.WriteLine($"{project.ProjectId} - {project.Name}, project not found in Dataplattformen. No Update!");
                         continue;
                     }
 
-                    string buildingType = MapBuildingType(workOrder.LocationType);
-                    bool hasChanged = UpdateBuilding(root, workOrder.BuildingId, buildingType);
-                    hasChanged |= UpdateExternalSystems(root, workOrder.WorkOrderNumber);
-                    hasChanged |= UpdateRelatedValues(root, buildingType);
+                    bool hasChanged = UpdateExternalSystems(root, workOrder.WorkOrderNumber);
+
+                    //SKA INTE LÄNGRE GÖRAS - ny flyt i sync till dataplattformen tar hand om det
+                    //string buildingType = MapBuildingType(workOrder.LocationType);
+                    //bool has_event = UpdateBuilding(root, workOrder.BuildingId, buildingType);
+                    //has_event = has_event || UpdateRelatedValues(root, buildingType);
+                    //hasChanged = hasChanged || has_event;
 
                     if (!hasChanged)
                     {
@@ -57,14 +60,14 @@ namespace MigrateFokusToSF
                     }
 
                     string utcNow = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ");
-                    root["updatedBy"] = "FokusMigration";
+                    root["updatedBy"] = "FokusMigration_NoEvent";
                     root["updatedAtUtc"] = utcNow;
                     root["UpsertedBy"] = "FokusMigration_NoEvent";
                     root["UpsertedAtUtc"] = utcNow;
 
                     bool updated = GetProject.Put_ProjectAsync(root.ToString(Newtonsoft.Json.Formatting.None), dpToken, dpOcpKey, dpApiUrl);
                     LogHelper.WriteLine(updated
-                        ? $"Updated project data in dP: {project.CostCentreId} - {project.ProjectId} - {project.Name}"
+                        ? $"{project.CostCentreId} - {project.ProjectId} - {project.Name} updated"
                         : $"Failed to update project data in dP: {project.CostCentreId} - {project.ProjectId} - {project.Name}");
                 }
                 catch (Exception ex)
@@ -122,7 +125,7 @@ namespace MigrateFokusToSF
             return changed;
         }
 
-        private static bool UpdateExternalSystems(JObject root, string workOrderNumber)
+        public static bool UpdateExternalSystems(JObject root, string workOrderNumber)
         {
             if (string.IsNullOrWhiteSpace(workOrderNumber))
                 return false;

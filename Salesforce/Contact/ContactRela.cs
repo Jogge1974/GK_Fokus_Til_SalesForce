@@ -321,7 +321,7 @@ namespace MigrateFokusToSF
         {
 
             string soql = $"SELECT Id, Name, CostCenterId__c FROM ServiceContract WHERE ContactId=null and CostCenterId__c='{koststed}'";
-            JArray avtalerSalesForce = Utilities.GetDataFromSalesforce(soql, accessToken, ocpKey, apiUrl);
+            List<JObject> avtalerSalesForce = Utilities.GetDataFromSalesforce(soql, accessToken, ocpKey, apiUrl);
 
             if (avtalerSalesForce != null)
             {
@@ -790,6 +790,31 @@ namespace MigrateFokusToSF
                     string respJson = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
 
                     var respDoc = JsonDocument.Parse(respJson);
+
+                    JsonElement response = respDoc.RootElement.GetProperty("compositeResponse")[0];
+
+                        int statusCode = response.GetProperty("httpStatusCode").GetInt32();
+
+                    if((statusCode < 200 || statusCode > 299))
+                    {
+                        string? errorCode = null;
+
+                        if (response.TryGetProperty("body", out JsonElement body) && body.ValueKind == JsonValueKind.Array && body.GetArrayLength() > 0)
+                        {
+                            var firstError = body[0];
+
+                            if (firstError.TryGetProperty("errorCode", out JsonElement errorCodeElement))
+                            {
+                                errorCode = errorCodeElement.GetString();
+                            }
+                        }
+
+                        LogHelper.WriteLine($"AccountContactRelation kunde inte skapas. {errorCode}");
+
+                        return result;
+                    }
+
+                    
                     string newId = respDoc.RootElement.GetProperty("compositeResponse")[0].GetProperty("body").GetProperty("id").GetString();
 
                     result.Action = "POST(composite)";
@@ -804,7 +829,27 @@ namespace MigrateFokusToSF
 
         }
 
+        public static void DeleteAccountsInSalesforce(string token, string url, string ocpkey)
+        {
+            string soql = "SELECT Id FROM Account WHERE CustomerID__c LIKE 'X%'";
+            List<JObject> accounts = Utilities.GetDataFromSalesforce(soql, token, ocpkey, url);
 
-
+            foreach (var account in accounts)
+            {
+                string accountId = account["Id"]?.ToString();
+                if (!string.IsNullOrEmpty(accountId))
+                {
+                    bool deleted = Utilities.DeleteDataFromSalesforce("Account", accountId, token, url, ocpkey);
+                    if (deleted)
+                    {
+                        LogHelper.WriteLine($"Deleted Account with Id: {accountId}");
+                    }
+                    else
+                    {
+                        LogHelper.WriteLine($"Failed to delete Account with Id: {accountId}");
+                    }
+                }
+            }
+        }
     }
 }

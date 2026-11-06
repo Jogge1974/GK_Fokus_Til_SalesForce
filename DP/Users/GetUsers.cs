@@ -3,7 +3,7 @@ using Microsoft.Data.SqlClient;
 namespace MigrateFokusToSF
 {
 
-    static class GetUsers
+    public static class GetUsers
     {
         public class DpUser
         {

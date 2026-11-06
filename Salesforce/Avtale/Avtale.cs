@@ -1,3 +1,7 @@
+using Microsoft.Data.SqlClient;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
+using SalesForce;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -6,10 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient;
 using static MigrateFokusToSF.SfContactModule;
-using Oracle.ManagedDataAccess.Client;
-using SalesForce;
 
 namespace MigrateFokusToSF
 {
@@ -32,6 +33,7 @@ namespace MigrateFokusToSF
             public string ByggId { get; set; }
             public string InvoicingMethod__c { get; set; }
             public string PaymentMethod__c { get; set; }
+            public string ContractType__c { get; set; }
         }
         public class DpProject
         {
@@ -244,6 +246,11 @@ namespace MigrateFokusToSF
                         @record.PaymentMethod__c = b.PrePaid == "Y" ? "In Advance" : "After";
                     }
 
+                    if(b.AGREE_CD != null && b.AGREE_CD == "Subscription")
+                    {
+                        @record.ContractType__c = "Subscription";
+                    }
+
                     var result = PostServiceContractAsync(sfToken, @record, ocpKey, prodUrl).GetAwaiter().GetResult();
 
                     @record.ContractID = result.RowId;
@@ -386,7 +393,7 @@ namespace MigrateFokusToSF
 
             string sql = @"MERGE tbl_sf_avtale AS tgt
 USING (SELECT @avtaleid AS avtaleid, @name AS name, @AccountId AS AccountId, @ContactId AS ContactId, @CostCenterId__c AS CostCenterId__c, @OwnerID AS OwnerID, @StartDate AS StartDate,
-@Term AS Term, @OrderNumber__c AS OrderNumber__c, @ContractID AS ContractID, @errmsg AS errmsg, @created AS created, @updated AS updated, @byggId AS byggId) AS src
+@Term AS Term, @OrderNumber__c AS OrderNumber__c, @ContractID AS ContractID, @errmsg AS errmsg, @created AS created, @updated AS updated, @byggId AS byggId, @ContractType__c AS ContractType__c) AS src
 ON tgt.avtaleid = src.avtaleid
 WHEN MATCHED THEN UPDATE SET
 name=src.name,
@@ -400,13 +407,14 @@ OrderNumber__c=src.OrderNumber__c,
 ContractID=src.ContractID,
 errmsg=src.errmsg,
 updated=src.updated,
-byggId=src.byggId
+byggId=src.byggId,
+ContractType__c=src.ContractType__c
 WHEN NOT MATCHED THEN INSERT
 (avtaleid,name,AccountId,ContactId,CostCenterId__c,OwnerID,StartDate,
-Term,OrderNumber__c,ContractID,errmsg,created,updated, byggId)
+Term,OrderNumber__c,ContractID,errmsg,created,updated, byggId, ContractType__c)
 VALUES
 (src.avtaleid,src.name,src.AccountId,src.ContactId,src.CostCenterId__c,src.OwnerID,src.StartDate,
-src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,src.byggId);";
+src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,src.byggId, src.ContractType__c);";
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -425,12 +433,13 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,sr
                 cmd.Parameters.AddWithValue("@created", DateTime.Now);
                 cmd.Parameters.AddWithValue("@updated", DateTime.Now);
                 cmd.Parameters.AddWithValue("@byggId", string.IsNullOrEmpty(@record.ByggId) ? global::System.DBNull.Value : @record.ByggId);
+                cmd.Parameters.AddWithValue("@ContractType__c", string.IsNullOrEmpty(@record.ContractType__c) ? global::System.DBNull.Value : @record.ContractType__c);
 
                 await cmd.ExecuteNonQueryAsync();
             }
 
         }
-        private async static Task<ServiceContractResult> PostServiceContractAsync(string sfToken, SfAvtaleRecord @record, string ocpkey, string apiurl)
+        private async static Task<ServiceContractResult> PostServiceContractAsync(string sfToken, SfAvtaleRecord record, string ocpkey, string apiurl)
         {
 
             using (var client = new HttpClient())
@@ -439,6 +448,23 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,sr
                 client.DefaultRequestHeaders.Clear();
                 client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
                 client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", sfToken);
+
+                Dictionary<string, string> body = new Dictionary<string, string>
+                {
+                    ["Name"] = record.Name,
+                    ["AccountId"] = record.AccountId,
+                    ["ContactId"] = record.ContactId,
+                    ["CostCenterId__c"] = record.CostCenterId__c,
+                    ["OwnerId"] = record.OwnerId,
+                    ["StartDate"] = record.StartDate,
+                    ["InvoicingMethod__c"] = record.InvoicingMethod__c,
+                    ["PaymentMethod__c"] = record.PaymentMethod__c
+                };
+
+                if (record.ContractType__c == "Subscription")
+                {
+                    body["ContractType__c"] = record.ContractType__c;
+                }
 
                 string payload = JsonSerializer.Serialize(new
                 {
@@ -449,20 +475,11 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,sr
                     @method = "POST",
                     url = "/services/data/v62.0/sobjects/ServiceContract",
                     referenceId = "ContractRef",
-                    body = new
-                            {
-                        @record.Name,
-                        @record.AccountId,
-                        @record.ContactId,
-                        @record.CostCenterId__c,
-                        OwnerID = @record.OwnerId,
-                        @record.StartDate,
-                        @record.InvoicingMethod__c,
-                        @record.PaymentMethod__c
-                    }
+                    body
                 }
             }
                 });
+
 
                 var response = await client.PostAsync($"{apiurl}/salesforce/v1/composite", new StringContent(payload, Encoding.UTF8, "application/json"));
 
@@ -501,7 +518,7 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,sr
                 }
 
                 var comp = root.GetProperty("compositeResponse")[0];
-                var body = comp.GetProperty("body");
+                var resultbody = comp.GetProperty("body");
                 int status = comp.GetProperty("httpStatusCode").GetInt32();
 
                 // =========================
@@ -511,10 +528,10 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,sr
                 {
 
                     JsonElement argvalue1 = default;
-                    if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("id", out argvalue1))
+                    if (resultbody.ValueKind == JsonValueKind.Object && resultbody.TryGetProperty("id", out argvalue1))
                     {
 
-                        string id = body.GetProperty("id").GetString();
+                        string id = resultbody.GetProperty("id").GetString();
 
                         return new ServiceContractResult()
                         {
@@ -537,10 +554,10 @@ src.Term,src.OrderNumber__c,src.ContractID,src.errmsg,src.created,src.updated,sr
                 // =========================
                 // ERROR (Salesforce format)
                 // =========================
-                if (body.ValueKind == JsonValueKind.Array && body.GetArrayLength() > 0)
+                if (resultbody.ValueKind == JsonValueKind.Array && resultbody.GetArrayLength() > 0)
                 {
 
-                    var err = body[0];
+                    var err = resultbody[0];
 
                     string msg = null;
                     string code = null;

@@ -113,6 +113,9 @@ namespace MigrateFokusToSF
                 {
                     counter++;
 
+                    if (b.ByggRowId == "1-1YLN8V")
+                        b.ByggRowId = "1-1YLN8V";
+
                     List<JsonElement> building = Utilities.GetBuildingFromDataplattformenByBuildingId(ocpkey, token, apiUrl, b.ByggRowId);
 
                     if(building is null || building.Count == 0)
@@ -241,6 +244,8 @@ namespace MigrateFokusToSF
 
             var results = new List<ByggRecord>();
 
+            string filter = string.IsNullOrEmpty(dep) ? "" : $" AND a.CostCenterId__c = '{dep}' ";
+
             string sql = @"select distinct b.bygg_row_id,
                 b.externalid,
                 b.ExternalID__c,
@@ -248,9 +253,8 @@ namespace MigrateFokusToSF
                 b.CountryCode, b.isActive, b.category
             from tbl_sf_bygg b
             join tbl_sf_avtale a on a.AccountId = b.accountid 
-            where a.CostCenterId__c = '" + dep + @"'
-            AND b.accountid IS NOT NULL 
-              AND b.bygg_sf_id IS NOT NULL";
+            where b.accountid IS NOT NULL" + filter + @"
+            AND b.bygg_sf_id IS NOT NULL";
 
             //AND avtaleid = '1-75NH0K'
             //AND avtaleid in ('1-5U4AYX','1 - 9I35PX','1 - GGR640')

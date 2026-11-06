@@ -23,7 +23,7 @@ namespace MigrateFokusToSF
 {
 
 
-    static class GetOracleContactData
+    public static class GetOracleContactData
     {
 
         private static string BuildOracleInList(IEnumerable<string> depList)
@@ -113,7 +113,8 @@ namespace MigrateFokusToSF
        T44.X_AREA_COVERED,
        T36.DEPT_NUM as DEPNO,
        T44.ALL_CON_FLG as PriceType,
-       T36.NAME as DEPNAME
+       T36.NAME as DEPNAME,
+       T44.AGREE_CD
   FROM SIEBEL.S_DOC_AGREE_BU   T1,
        SIEBEL.S_POSTN          T2,
        SIEBEL.S_BU             T3,
@@ -253,6 +254,9 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                             DEPNO = reader["DEPNO"].ToString(),
                             DEPNAME = reader["DEPNAME"].ToString(),
                             BYGGID = reader["BYGGID"].ToString(),
+                            BYGG_ADRESSE = reader["BYGG"].ToString(),
+                            BYGG_POSTSTED = reader["BYGG_POSTSTED"].ToString(),
+                            BYGG_POSTNR = reader["BYGG_POSTNR"].ToString(),
                             billing_work_ph_num = reader["billing_work_ph_num"].ToString(),
                             contact_work_ph_num = reader["contact_work_ph_num"].ToString(),
                             billing_cell_phone = reader["billing_cell_phone"].ToString(),
@@ -270,7 +274,8 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                             contact_job_title = reader["contact_job_title"].ToString(),
                             contact_cust_stat_cd = reader["contact_cust_stat_cd"].ToString(),
                             billing_job_title = reader["billing_job_title"].ToString(),
-                            billing_cust_stat_cd = reader["billing_cust_stat_cd"].ToString()
+                            billing_cust_stat_cd = reader["billing_cust_stat_cd"].ToString(),
+                            AGREE_CD = reader["AGREE_CD"].ToString()
                         };
 
                         result.Add(row);
@@ -360,7 +365,8 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
        T44.SIGNATURE_DT,
        T44.VAL_ADD_PROG,
        T44.SIGNATURE_NAME as FPReferanse,
-       T44.ALL_CON_FLG as PriceType
+       T44.ALL_CON_FLG as PriceType,
+        T44.AGREE_CD
   FROM SIEBEL.S_DOC_AGREE_BU   T1,
        SIEBEL.S_POSTN          T2,
        SIEBEL.S_BU             T3,
@@ -507,13 +513,14 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                             PrixIndex = reader["PrixIndex"].ToString(),
                             PrixProc = reader["PrixProc"].ToString(),
                             AntFakturaer = reader["AntFakturaer"].ToString(),
-                            levbet = Conversions.ToString(reader["levbet"]),
+                            levbet = reader["levbet"].ToString(),
                             KONTRAKT_DT = reader["signature_dt"].ToString(),
                             PDANOTAT = reader["VAL_ADD_PROG"].ToString(),
                             FPReferanse = reader["FPReferanse"].ToString(),
                             EFF_DATE = Conversions.ToDate(reader["EFF_DATE"].ToString()),
                             PrePaid = reader["PrePaid"] is DBNull ? "N" : reader["PrePaid"].ToString(),
-                            PriceType = reader["PriceType"] is DBNull ? "N" : reader["PriceType"].ToString()
+                            PriceType = reader["PriceType"] is DBNull ? "N" : reader["PriceType"].ToString(),
+                            AGREE_CD = reader["AGREE_CD"].ToString()
                         };
 
                         result.Add(row);
@@ -793,8 +800,9 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
             {
                 nr += 1;
 
-                //if (nr < 84)
-                //    continue;
+
+                if (nr < 142)
+                    continue;
 
                 if (rad.AvtaleNavn == "BIOS, Serviceavtale" || rad.AvtaleNavn == "Havnelageret, serviceavtale")
                 {
@@ -1061,57 +1069,12 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                     var fag = GetAvtaleFagFromOracle(avtaleUpdate[0].AVTALEID, oracleConn);
                     // Dim buseg = ConvertAvtalefagToEnglishString(fag, FagMap)
 
-
-                    // Dim fields As New Dictionary(Of String, Object) From {
-                    // {"ContactId", ContactID},
-                    // {"BusinessSegment__c", buseg},
-                    // {"Term", 120},
-                    // {"ContractType__c", "Service Contract"},
-                    // {"InvoicingMethod__c", "Fixed Price"},
-                    // {"PaymentMethod__c", "After"},
-                    // {"InvoiceFrequency__c", avtaleUpdate(0)..ToString()},
-                    // {"Description", avtaleUpdate(0).Notat},
-                    // {"LastPriceAdjustmentDate__c", CDate(avtaleUpdate(0).EFF_DATE).ToString("yyyy-MM-dd")}
-                    // }
-                    // Dim fields2 As New Dictionary(Of String, Object) From {
-                    // {"DeliveryTerms__c", avtaleUpdate(0).levbet.ToString()}
-                    // }
-
-                    // Dim svar = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, fields, allOrNone:=True)
-                    // Dim svar2 = UpdateSfServiceContractCompositeAsync(sfToken, ServiceContractId, fields2, allOrNone:=True)
-
-                    // --- 1️⃣ Payment type ---  //Ja lägger till det direkt i uppdateringen
-                    //string bettype = "After";
-
-                    //if (avtaleUpdate[0].PrePaid == "Y")
-                    //{
-                    //    bettype = "In Advance";
-                    //}
-
-
                     // --- 2️⃣ Merge description fields ---
                     string mergedText = string.Join(Environment.NewLine + Environment.NewLine, new[] { avtaleUpdate[0].Notat, avtaleUpdate[0].PDANOTAT }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
 
                     // --- 3️⃣ Business segment ---
                     string buseg = ConvertAvtalefagToEnglishString(fag, FagMap);
-
-                    //string PriceType;
-                    //if (avtaleUpdate[0].PriceType is null)
-                    //{
-                    //    PriceType = "Fixed Price";
-                    //}
-                    //else if (avtaleUpdate[0].PriceType != "N")
-                    //{
-                    //    PriceType = "T&M";
-                    //}
-                    //else
-                    //{
-                    //    PriceType = "Fixed Price";
-                    //}
-                    // {"StartDate", CDate(avtaleUpdate(0).KONTRAKT_DT).ToString("yyyy-MM-dd")},
-                    // {"LastPriceAdjustmentDate__c",
-                    // CDate(avtaleUpdate(0).EFF_DATE).ToString("yyyy-MM-dd")}
 
                     // --- 4️⃣ First update ---
                     string upd1 = "";

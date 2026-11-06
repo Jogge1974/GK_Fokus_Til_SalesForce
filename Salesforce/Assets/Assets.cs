@@ -349,6 +349,123 @@ VALUES (
             }
 
         }
+
+        public static void SyncSfProduct2Warehouse(string sf_token, SqlConnection conn, string baseUrl, string ocpkey)
+        {
+            int count = 0;
+            var syncedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using var tx = conn.BeginTransaction();
+
+            try
+            {
+                using (var temp = conn.CreateCommand())
+                {
+                    temp.Transaction = tx;
+                    temp.CommandText = "CREATE TABLE #Product2WarehouseIds (Id nvarchar(255) NOT NULL PRIMARY KEY);";
+                    temp.ExecuteNonQuery();
+                }
+
+                using (var client = new HttpClient())
+                {
+                    client.DefaultRequestHeaders.Authorization = AuthenticationHeaderValue.Parse(sf_token);
+                    client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
+
+                    string soql = @"SELECT Id,Name,ProductCode,Description,IsActive,BusinessSegment__c,Country__c,Family,CreatedDate,LastModifiedDate FROM Product2 WHERE Family='Material'";
+
+                    string queryUrl = $"{baseUrl.TrimEnd('/')}/salesforce/v1/query?q={soql}";
+                    while (!string.IsNullOrEmpty(queryUrl))
+                    {
+                        var response = client.GetAsync(queryUrl).GetAwaiter().GetResult();
+                        string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        if (!response.IsSuccessStatusCode)
+                            throw new InvalidOperationException($"Product2 Material-query feilet (HTTP {(int)response.StatusCode}): {json}");
+
+                        var obj = JObject.Parse(json);
+                        foreach (var product in obj["records"] ?? new JArray())
+                        {
+                            string id = product["Id"]?.ToString();
+                            if (string.IsNullOrWhiteSpace(id))
+                                continue;
+
+                            MergeProduct2Warehouse(conn, tx, product);
+                            if (syncedIds.Add(id))
+                                InsertWarehouseProductId(conn, tx, id);
+                            count++;
+                        }
+
+                        string nextRecordsUrl = obj["nextRecordsUrl"]?.ToString();
+                        queryUrl = string.IsNullOrWhiteSpace(nextRecordsUrl) ? null : BuildNextUrl(baseUrl.TrimEnd('/'), nextRecordsUrl);
+                    }
+                }
+
+                using (var delete = conn.CreateCommand())
+                {
+                    delete.Transaction = tx;
+                    delete.CommandText = @"
+DELETE target
+FROM tbl_sf_Product2_warehouse AS target
+LEFT JOIN #Product2WarehouseIds AS source ON source.Id = target.Id
+WHERE source.Id IS NULL;";
+                    delete.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                LogHelper.WriteLine($"Product2 Material synced: {count} records. Saknade poster togs bort från tbl_sf_Product2_warehouse.");
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
+        }
+
+        private static void MergeProduct2Warehouse(SqlConnection conn, SqlTransaction tx, JToken product)
+        {
+            using var command = conn.CreateCommand();
+            command.Transaction = tx;
+            command.CommandText = @"
+MERGE tbl_sf_Product2_warehouse AS target
+USING (SELECT @Id AS Id, @Name AS Name, @ProductCode AS ProductCode,
+              @Description AS Description, @IsActive AS IsActive,
+              @BusinessSegment__c AS BusinessSegment__c, @Country__c AS Country__c,
+              @Family AS Family, @CreatedDate AS CreatedDate,
+              @LastModifiedDate AS LastModifiedDate) AS source
+ON target.Id = source.Id
+WHEN MATCHED THEN UPDATE SET
+    Name = source.Name, ProductCode = source.ProductCode, Description = source.Description,
+    IsActive = source.IsActive, BusinessSegment__c = source.BusinessSegment__c,
+    Country__c = source.Country__c, Family = source.Family,
+    CreatedDate = source.CreatedDate, LastModifiedDate = source.LastModifiedDate
+WHEN NOT MATCHED THEN INSERT
+    (Id, Name, ProductCode, Description, IsActive, BusinessSegment__c,
+     Country__c, Family, CreatedDate, LastModifiedDate)
+VALUES
+    (source.Id, source.Name, source.ProductCode, source.Description, source.IsActive,
+     source.BusinessSegment__c, source.Country__c, source.Family,
+     source.CreatedDate, source.LastModifiedDate);";
+
+            command.Parameters.AddWithValue("@Id", DbStr(product["Id"]));
+            command.Parameters.AddWithValue("@Name", DbStr(product["Name"]));
+            command.Parameters.AddWithValue("@ProductCode", DbStr(product["ProductCode"]));
+            command.Parameters.AddWithValue("@Description", DbStr(product["Description"]));
+            command.Parameters.AddWithValue("@IsActive", product["IsActive"]?.Value<bool>() == true ? 1 : 0);
+            command.Parameters.AddWithValue("@BusinessSegment__c", DbStr(product["BusinessSegment__c"]));
+            command.Parameters.AddWithValue("@Country__c", DbStr(product["Country__c"]));
+            command.Parameters.AddWithValue("@Family", DbStr(product["Family"]));
+            command.Parameters.AddWithValue("@CreatedDate", DbStr(product["CreatedDate"]));
+            command.Parameters.AddWithValue("@LastModifiedDate", DbStr(product["LastModifiedDate"]));
+            command.ExecuteNonQuery();
+        }
+
+        private static void InsertWarehouseProductId(SqlConnection conn, SqlTransaction tx, string id)
+        {
+            using var command = conn.CreateCommand();
+            command.Transaction = tx;
+            command.CommandText = "INSERT INTO #Product2WarehouseIds (Id) VALUES (@Id);";
+            command.Parameters.AddWithValue("@Id", id);
+            command.ExecuteNonQuery();
+        }
+
         public static SfProduct2 GetSfProduct2(string name, string family, SqlConnection conn)
         {
 
@@ -524,6 +641,109 @@ WHERE Name like @Name
          FROM tbl_sf_Bygg
          WHERE accountid IS NOT NULL
            AND bygg_sf_id IS NOT NULL";
+
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+                    {
+
+                        var item = new ByggRecord()
+                        {
+                            ByggRowId = DbString(reader, "bygg_row_id"),
+                            ExternalId = DbString(reader, "externalid"),
+                            LocationType = DbString(reader, "locationType"),
+                            CountryCode = DbString(reader, "CountryCode"),
+                            PostalCode = DbString(reader, "PostalCode"),
+                            City = DbString(reader, "City"),
+                            StreetName = DbString(reader, "StreetName"),
+                            ByggSfId = DbString(reader, "bygg_sf_id"),
+                            ErrMsg = DbString(reader, "errmsg"),
+                            ExternalID__c = DbString(reader, "ExternalID__c"),
+                            AccountId = DbString(reader, "accountid")
+                        };
+
+                        item.Latitude = DbDecimal(reader, "latitude");
+                        item.Longitude = DbDecimal(reader, "longitude");
+
+                        results.Add(item);
+
+                    }
+
+                }
+            }
+
+            return results;
+
+        }
+        public static List<ByggRecord> GetByggWithByggId(SqlConnection conn, string byggId)
+        {
+
+            List<ByggRecord> results = new List<ByggRecord>();
+
+            if (string.IsNullOrEmpty(byggId))
+            {
+                return null;
+            }
+
+            string sql = @"select distinct bygg_row_id,externalid,locationType,CountryCode,PostalCode,
+                City,StreetName,latitude,longitude,bygg_sf_id,errmsg,
+                ExternalID__c,accountid
+                from tbl_sf_bygg WHERE bygg_row_id='" + byggId + "'";
+
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+                    {
+
+                        var item = new ByggRecord()
+                        {
+                            ByggRowId = DbString(reader, "bygg_row_id"),
+                            ExternalId = DbString(reader, "externalid"),
+                            LocationType = DbString(reader, "locationType"),
+                            CountryCode = DbString(reader, "CountryCode"),
+                            PostalCode = DbString(reader, "PostalCode"),
+                            City = DbString(reader, "City"),
+                            StreetName = DbString(reader, "StreetName"),
+                            ByggSfId = DbString(reader, "bygg_sf_id"),
+                            ErrMsg = DbString(reader, "errmsg"),
+                            ExternalID__c = DbString(reader, "ExternalID__c"),
+                            AccountId = DbString(reader, "accountid")
+                        };
+
+                        item.Latitude = DbDecimal(reader, "latitude");
+                        item.Longitude = DbDecimal(reader, "longitude");
+
+                        results.Add(item);
+
+                    }
+
+                }
+            }
+
+            return results;
+
+        }
+        public static List<ByggRecord> GetByggWithByggIds(SqlConnection conn, string byggIds)
+        {
+
+            var results = new List<ByggRecord>();
+
+            if (string.IsNullOrEmpty(byggIds))
+            {
+                return results;
+            }
+
+            string sql = @"select distinct bygg_row_id,externalid,locationType,CountryCode,PostalCode,
+                City,StreetName,latitude,longitude,bygg_sf_id,errmsg,
+                ExternalID__c,accountid
+                from tbl_sf_bygg WHERE bygg_row_id in (" + byggIds + @")";
+                    //AND accountid IS NOT NULL AND bygg_sf_id IS NOT NULL";
 
             using (var cmd = new SqlCommand(sql, conn))
             {
@@ -937,6 +1157,9 @@ WHERE Name like @Name
                 {
                     s_cnt += 1;
 
+                    //if (s_cnt < 11)
+                    //    continue;
+
                     LogHelper.Write($" - System: {s_cnt}/{systems.Count} | {a.Systemnr} - {a.Produkt}");
                     // Console.Write($" - System: {s_cnt}/{systems.Count} | {a.Systemnr} - {a.Produkt}")
                     result.SystemsProcessed += 1;
@@ -1037,7 +1260,7 @@ WHERE Name like @Name
                                 Name = a.Systemnr,
                                 Type__c = "System",
                                 SerialNumber = null,
-                                InstallDate = a.Opprettet,
+                                InstallDate = a.Opprettet ?? DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                                 productid = prod.Id,
                                 BusinessSegment = prod.BusinessSegment__c,
                                 OperatingHours__c = null,
@@ -1536,6 +1759,689 @@ WHERE Name like @Name
                         }
                     }
                 }
+            }
+
+            return result;
+        }
+        public static SfAssetSyncResult UpdateSFAssetsSomInteFinnsPaBygget(SqlConnection conn, OracleConnection connection, string sf_token, string ocpKey, string compositeUrl, string dep, string env, string speciellAvtale = "")
+        {
+
+            var result = new SfAssetSyncResult();
+
+            var FagMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Automatikk", "Build Automation" }, { "Energi", "Build Automation" }, { "Ventilasjon", "Ventilation" }, { "Rondering", "Ventilation" }, { "Vann", "Pipes" }, { "Varme", "Pipes" }, { "Elektro", "Electro" }, { "Kjøling", "Cooling" } };
+            SyncSfProduct2(sf_token, conn, compositeUrl, ocpKey);
+            string buildownerid = "005Sh000005LzSDIA0";
+
+            List<ByggRecord> sf_bygg;
+
+            var avtaler = GetOracleContactData.GetAvtalerNOfromOracle(connection, new List<string>() { dep }, speciellAvtale: speciellAvtale).OrderBy(a => a.AvtaleNavn).ToList();
+
+            sf_token = MigrateAccount.GetSalesforceTokenProd();
+            var startUtc = DateTime.UtcNow;
+            foreach (var avtal in avtaler)
+            {
+                result.Messages.Add(avtal.AvtaleNavn + " (" + avtal.AVTALEID + ")");
+
+                var extrasystems = sfAssetsOracle.GetAssetLevel1FromOracleByAgreement(connection, avtal.AVTALEID);
+                string byggIds = string.Join(", ", extrasystems.Select(x => $"'{x.ByggRowId}'").Distinct());
+
+                foreach(var byggId in extrasystems.Select(x => x.ByggRowId).Distinct())
+                {
+                    var bygg = GetByggWithByggId(conn, byggId);
+                    if (bygg == null || bygg.Count == 0)
+                    {
+                        LogHelper.WriteLine($"Bygg med ByggRowId={byggId} finnes ikke i tbl_sf_bygg. Må opprettes først.");
+                        List<SfContactModule.SfResult> res = Locations1.RunByggSync_Oppdater_Savnet_Bygg(conn, connection, sf_token, ocpKey, compositeUrl, byggId);
+                    }
+                }
+
+                sf_bygg = GetByggWithByggIds(conn, byggIds);
+
+                result.BuildingsProcessed = SafeCount(sf_bygg);
+
+                sf_token = MigrateAccount.GetSalesforceTokenProd();
+                int b_cnt = 0;
+                foreach (var b in sf_bygg.OrderBy(x => x.StreetName))
+                {
+                    result.Messages.Add(b.StreetName + " - " + b.PostalCode + " " + b.City);
+                    b_cnt += 1;
+
+                    //if (b_cnt < 99)
+                    //{
+                    //    continue;
+                    //}
+
+                    //if (DateTime.UtcNow - startUtc >= TimeSpan.FromSeconds(3590d))
+                    //{
+                    //    sf_token = MigrateAccount.GetSalesforceTokenProd();
+                    //    startUtc = DateTime.UtcNow;
+                    //}
+                    // 🔄 Refresh Salesforce-token vart 50:e bygg
+                    if (b_cnt % 50 == 0)
+                    {
+                        sf_token = MigrateAccount.GetSalesforceTokenProd();
+                    }
+
+                    // LogHelper.WriteLine($"{b_cnt}/{sf_bygg.Count} - Bygg: {b.StreetName}")
+                    LogHelper.Write($"{b_cnt}/{sf_bygg.Count} - Bygg: {b.StreetName}");
+                    var systems = sfAssetsOracle.GetAssetLevel1FromOracle(connection, b.ByggRowId);
+                    // Oracle-spørringen joiner mot avtale (S_AGREE_ITEM/S_DOC_AGREE), så samme system
+                    // kommer som flere identiske rader. Dedupliker på AssetRowId slik at vi ikke
+                    // prosesserer - eller ved feil forsøker å opprette - samme system flere ganger.
+                    systems = systems.Where(x => !string.IsNullOrWhiteSpace(x.AssetRowId)).GroupBy(x => x.AssetRowId, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+
+
+                    string buseg = null;
+                    string busreg = null;
+                    int s_cnt = 0;
+                    foreach (var a in systems)
+                    {
+                        s_cnt += 1;
+
+                        //if (s_cnt < 11)
+                        //    continue;
+
+                        LogHelper.Write($" - System: {s_cnt}/{systems.Count} | {a.Systemnr} - {a.Produkt}");
+                        // Console.Write($" - System: {s_cnt}/{systems.Count} | {a.Systemnr} - {a.Produkt}")
+                        result.SystemsProcessed += 1;
+
+                        var account = GetDpCustomerV2(conn, a.AccountOrgNo, a.AccountReskontro);
+                        var sf_system = GetSfAssetRecord(conn, a.AssetRowId);
+
+                        if (sf_system == null)
+                        {
+                            LogHelper.WriteLine($"Det finns ingen tbl_sf_asset för {a.Systemnr} - {a.Produkt}. Bygg: {b.ByggRowId}, {b.StreetName}");
+                        }
+
+                        string accountid;
+                        string accountOrg = null;
+                        string accountNo = null;
+                        string accountName = null;
+
+
+                        if (SafeCount(account) > 0 && string.Equals(account.paymentStatus, "N", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var resolvedAccount = GetSFAccountByCustomerIDv3(account.id, conn);
+                            if (resolvedAccount is null)
+                            {
+                                if (env == "PROD")
+                                {
+                                    accountid = "001Sh00000g69YPIAY";
+                                    accountOrg = "000000001";
+                                    accountNo = "555666777";
+                                    accountName = "Building Asset Owner";
+                                }
+                                else
+                                {
+                                    accountid = "001Sh00000g69YPIAY";
+                                    accountOrg = "000000001";
+                                    accountNo = "555666777";
+                                    accountName = "Dummy kunde";
+                                    //accountid = "001UB00000XSQ7rYAH";
+                                    //accountOrg = "000000001";
+                                    //accountNo = "555666777";
+                                    //accountName = "Building Asset Owner";
+                                }
+                            }
+                            else
+                            {
+                                accountid = resolvedAccount.Id;
+                            }
+                            accountOrg = account.companyRegistrationNumber;
+                            accountNo = account.customerId;
+                            accountName = account.name;
+                        }
+                        else
+                        {
+                            if (env == "PROD")
+                            {
+                                accountid = "001Sh00000g69YPIAY";
+                                accountOrg = "000000001";
+                                accountNo = "555666777";
+                                accountName = "Building Asset Owner";
+                            }
+                            else
+                            {
+                                accountid = "001Sh00000g69YPIAY";  //001UB00000XSQ7rYAH
+                                accountOrg = "000000001";
+                                accountNo = "555666777";
+                                accountName = "Building Asset Owner";
+                            }
+
+                            string locationid = b.ByggSfId;
+
+                            if (accountid == "001UB00000XSbhkYAD")
+                            {
+                                if (env == "PROD")
+                                {
+                                    accountid = "001Sh00000g69YPIAY";
+                                }
+                                else
+                                {
+                                    accountid = "001UB00000XSQ7rYAH";
+                                }
+                            }
+                            else if (accountid == "001Sh00000g69YPIAY" & env == "TEST")
+                            {
+                                //accountid = "001UB00000bj79nYAA";
+
+                            }
+                        }
+                        if (SafeCount(sf_system) == 0 || string.IsNullOrEmpty(sf_system.asset_sf_id))
+                        {
+
+                            buseg = ConvertAvtalefagTextToEnglishString(a.PROD_CATG_CD, FagMap);
+                            var prod = GetSfProduct2(a.Produkt, "System", conn);
+
+                            if (!string.IsNullOrWhiteSpace(prod?.Id?.ToString()))
+                            {
+
+                                var systemRecord = new AssetRecord2()
+                                {
+                                    Name = a.Systemnr,
+                                    Type__c = "System",
+                                    SerialNumber = null,
+                                    InstallDate = a.Opprettet ?? DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                                    productid = prod.Id,
+                                    BusinessSegment = prod.BusinessSegment__c,
+                                    OperatingHours__c = null,
+                                    OwnerId = buildownerid,
+                                    LocationId = b.ByggSfId,
+                                    AccountId = accountid,
+                                    Description = a.Systembeskrivelse2,
+                                    BusinessSegment__c = buseg,
+                                    Condition__c = "TG0",
+                                    ConditionNote__c = null,
+                                    Manufacturer__c = null,
+                                    ServedArea__c = a.Betjener,
+                                    ParentID = null
+                                };
+
+                                LogHelper.Write(" Create System " + a.Systemnr + " [" + a.Asset_Row_ID + "]");
+                                result.Messages.Add(" Create System " + a.Systemnr + " [" + a.Asset_Row_ID + "]");
+
+                                var systemPostResult = PostAssetComposite(sf_token, systemRecord, ocpKey, compositeUrl, "refAsset");
+                                var systemResponse = GetCompositeResponseByRef(systemPostResult, "refAsset");
+
+                                string systemErr = null;
+                                string asset_sf_id = null;
+
+                                if (systemResponse is not null)
+                                {
+                                    if (systemResponse.httpStatusCode == 200 || systemResponse.httpStatusCode == 201)
+                                    {
+                                        asset_sf_id = GetBodyId((JObject)systemResponse.body);
+                                    }
+                                    else
+                                    {
+                                        systemErr = GetBodyError(systemResponse.body);
+                                    }
+                                }
+                                else
+                                {
+                                    systemErr = systemPostResult.errmsg;
+                                }
+
+                                var systemSave = new AssetRecord2()
+                                {
+                                    asset_id = a.Asset_Row_ID,
+                                    Name = a.Systemnr,
+                                    Type__c = "System",
+                                    SerialNumber = null,
+                                    InstallDate = a.Opprettet,
+                                    OperatingHours__c = null,
+                                    OwnerId = buildownerid,
+                                    LocationId = b.ByggSfId,
+                                    AccountId = accountid,
+                                    Description = a.Systembeskrivelse2,
+                                    BusinessSegment__c = buseg,
+                                    Condition__c = "TG0",
+                                    ConditionNote__c = null,
+                                    Manufacturer__c = null,
+                                    ServedArea__c = a.Betjener,
+                                    ParentID = null,
+                                    level = 0,
+                                    errmsg = systemErr,
+                                    asset_sf_id = asset_sf_id
+                                };
+
+                                if (!SaveSFAssetRecord(conn, systemSave))
+                                {
+                                    LogHelper.WriteLine(" !! Lokal lagring av system feilet - hopper over komponenter");
+                                    result.Failed.Add(systemSave);
+                                    continue;
+                                }
+
+                                if (string.IsNullOrEmpty(systemErr) && !string.IsNullOrEmpty(asset_sf_id))
+                                {
+                                    result.Created.Add(systemSave);
+                                    LogHelper.WriteLine(" Created");
+                                }
+                                // LogHelper.WriteLine(" Created")
+                                else
+                                {
+                                    result.Failed.Add(systemSave);
+                                    // 
+                                    // LogHelper.WriteLine(" Failed")
+                                    LogHelper.WriteLine(" Failed");
+                                    continue;
+                                }
+
+                                var assets = GetAssetLevel2FromOracle(connection, a.Asset_Row_ID);
+
+                                foreach (var comp in assets)
+                                {
+                                    result.ComponentsProcessed += 1;
+
+                                    var sf_asset = GetSfAssetRecord(conn, comp.Assetlevel2rowid);
+
+                                    if (SafeCount(sf_asset) == 0 || string.IsNullOrEmpty(sf_asset.asset_sf_id) || sf_asset.asset_sf_id == "System.Object[]")
+                                    {
+
+                                        var findProd = GetSiebelProductBundle(connection, comp.PART_NUM);
+
+                                        string systemnameL2;
+                                        if (findProd.Count == 2)
+                                        {
+                                            var match = findProd.FirstOrDefault(x => string.Equals(x.ROW_ID, comp.PROD_ID, StringComparison.OrdinalIgnoreCase));
+                                            systemnameL2 = match is not null && !string.IsNullOrEmpty(match.navn) ? match.navn : comp.ProduktLevel2;
+                                        }
+                                        else
+                                        {
+                                            systemnameL2 = comp.ProduktLevel2;
+                                        }
+
+                                        string systemNameL2Search;
+                                        if (!string.IsNullOrEmpty(systemnameL2) && systemnameL2.Trim().IndexOf("FANCOIL", StringComparison.OrdinalIgnoreCase) >= 0)
+                                        {
+                                            systemNameL2Search = "% FANCOIL";
+                                            result.Messages.Add("Hit : " + systemnameL2);
+                                        }
+                                        else
+                                        {
+                                            systemNameL2Search = systemnameL2.Replace("AGGREGAT  (36)", "AGGREGAT (36)").Replace("STYRING  (36)", "STYRING (36)");
+                                        }
+
+                                        var prodComp = GetSfProduct2(systemNameL2Search, "Component", conn);
+                                        AssetRecord2 componentSave;
+                                        string compErr = null;
+                                        string compSfId = null;
+
+                                        LogHelper.WriteLine("  --n-- Creating level 2 - " + systemnameL2 + "[" + comp.Assetlevel2rowid + "]");
+                                        result.Messages.Add("  --n-- Creating level 2 - " + systemnameL2 + "[" + comp.Assetlevel2rowid + "]");
+
+                                        if (prodComp is not null && !string.IsNullOrWhiteSpace(prodComp.Id))
+                                        {
+                                            var componentRecord = new AssetRecord2()
+                                            {
+                                                Name = systemnameL2,
+                                                Type__c = "Component",
+                                                SerialNumber = null,
+                                                InstallDate = a.Opprettet,
+                                                OperatingHours__c = null,
+                                                OwnerId = buildownerid,
+                                                LocationId = null,
+                                                productid = prodComp.Id,
+                                                BusinessSegment = prodComp.BusinessSegment__c,
+                                                AccountId = accountid,
+                                                Description = null,
+                                                BusinessSegment__c = buseg,
+                                                Condition__c = "TG0",
+                                                ConditionNote__c = null,
+                                                Manufacturer__c = null,
+                                                ServedArea__c = a.Betjener,
+                                                ParentID = asset_sf_id
+                                            };
+
+                                            var compPostResult = PostAssetComposite(sf_token, componentRecord, ocpKey, compositeUrl, "refAsset");
+                                            var compResponse = GetCompositeResponseByRef(compPostResult, "refAsset");
+
+
+
+                                            if (compResponse is not null)
+                                            {
+                                                if (compResponse.httpStatusCode == 200 || compResponse.httpStatusCode == 201)
+                                                {
+                                                    compSfId = GetBodyId((JObject)compResponse.body);
+                                                }
+                                                else
+                                                {
+                                                    compErr = GetBodyError(compResponse.body);
+                                                }
+                                            }
+                                            else
+                                            {
+                                                compErr = compPostResult.errmsg;
+                                            }
+
+                                            componentSave = new AssetRecord2()
+                                            {
+                                                asset_id = comp.Assetlevel2rowid,
+                                                Name = systemnameL2,
+                                                Type__c = "Component",
+                                                SerialNumber = null,
+                                                InstallDate = a.Opprettet,
+                                                OperatingHours__c = null,
+                                                OwnerId = buildownerid,
+                                                LocationId = null,
+                                                AccountId = accountid,
+                                                Description = a.Systembeskrivelse2,
+                                                BusinessSegment__c = buseg,
+                                                Condition__c = "TG0",
+                                                ConditionNote__c = null,
+                                                Manufacturer__c = null,
+                                                ServedArea__c = a.Betjener,
+                                                ParentID = asset_sf_id,
+                                                level = 1,
+                                                errmsg = compErr,
+                                                asset_sf_id = compSfId
+                                            };
+                                        }
+                                        else
+                                        {
+                                            componentSave = new AssetRecord2()
+                                            {
+                                                asset_id = comp.Assetlevel2rowid,
+                                                Name = systemnameL2,
+                                                Type__c = "Component",
+                                                SerialNumber = null,
+                                                InstallDate = a.Opprettet,
+                                                OperatingHours__c = null,
+                                                OwnerId = buildownerid,
+                                                LocationId = null,
+                                                AccountId = accountid,
+                                                Description = a.Systembeskrivelse2,
+                                                BusinessSegment__c = a.PROD_CATG_CD,
+                                                Condition__c = "TG0",
+                                                ConditionNote__c = null,
+                                                Manufacturer__c = null,
+                                                ServedArea__c = a.Betjener,
+                                                ParentID = asset_sf_id,
+                                                level = 1,
+                                                errmsg = "Compnent not found in products",
+                                                asset_sf_id = null
+                                            };
+                                        }
+
+                                        SaveSFAssetRecord(conn, componentSave);
+
+                                        if (string.IsNullOrEmpty(compErr) && !string.IsNullOrEmpty(compSfId))
+                                        {
+                                            result.Created.Add(componentSave);
+                                        }
+                                        else
+                                        {
+                                            result.Failed.Add(componentSave);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        result.Existing.Add(new AssetRecord2()
+                                        {
+                                            asset_id = sf_asset.asset_id,
+                                            asset_sf_id = sf_asset.asset_sf_id,
+                                            Name = sf_asset.Name,
+                                            Type__c = sf_asset.Type__c,
+                                            ParentID = sf_asset.ParentID,
+                                            level = 1
+                                        });
+                                    }
+                                }
+                            }
+
+                            else
+                            {
+                                busreg = ConvertAvtalefagTextToEnglishString(a.PROD_CATG_CD, FagMap);
+
+                                var failedSystem = new AssetRecord2()
+                                {
+                                    asset_id = a.Asset_Row_ID,
+                                    Name = a.Systemnr,
+                                    Type__c = "System",
+                                    SerialNumber = null,
+                                    InstallDate = a.Opprettet,
+                                    OperatingHours__c = null,
+                                    OwnerId = buildownerid,
+                                    LocationId = b.ByggSfId,
+                                    AccountId = accountid,
+                                    Description = a.Systembeskrivelse2,
+                                    BusinessSegment__c = buseg,
+                                    Condition__c = "TG0",
+                                    ConditionNote__c = null,
+                                    Manufacturer__c = null,
+                                    ServedArea__c = a.Betjener,
+                                    ParentID = null,
+                                    level = 0,
+                                    errmsg = "Product Notfound",
+                                    asset_sf_id = null
+                                };
+
+                                SaveSFAssetRecord(conn, failedSystem);
+                                result.Failed.Add(failedSystem);
+                            }
+                        }
+
+                        else
+                        {
+                            LogHelper.WriteLine(" Exists.");
+
+                            // Ska vi uppdatera AccountId?
+                            // Kolla om Dummykunde är satt till AccountId och ändra om det finns en befintlig
+
+                            if (!string.IsNullOrEmpty(sf_system.asset_sf_id))
+                            {
+                                const string dummyAccountId = "001Sh00000g69YPIAY";
+                                string currentAccountId = GetSalesforceAssetAccountId(
+                                    sf_system.asset_sf_id, sf_token, ocpKey, compositeUrl);
+
+                                if (string.IsNullOrEmpty(currentAccountId) ||
+                                    string.Equals(currentAccountId, dummyAccountId, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    string patchError = PatchSalesforceAssetAccountId(
+                                        sf_system.asset_sf_id, accountid, sf_token, ocpKey, compositeUrl);
+
+                                    if (string.IsNullOrEmpty(patchError))
+                                    {
+                                        UpdateLocalAssetAccountId(conn, sf_system.asset_id, accountid);
+                                        sf_system.AccountId = accountid;
+                                        LogHelper.WriteLine($"Oppdatert Asset={sf_system.asset_sf_id}: AccountId {currentAccountId ?? "null"} -> {accountid}");
+                                    }
+                                    else
+                                    {
+                                        sf_system.errmsg = patchError;
+                                        result.Failed.Add(sf_system);
+                                        LogHelper.WriteLine($"Feil ved oppdatering av Asset={sf_system.asset_sf_id}: {patchError}");
+                                        continue;
+                                    }
+                                }
+                            }
+
+                            // LogHelper.WriteLine(" Exists.")
+                            string asset_sf_id = sf_system.asset_sf_id;
+
+                            var asset = new AssetRecord2()
+                            {
+                                asset_id = sf_system.asset_id,
+                                asset_sf_id = asset_sf_id,
+                                Name = sf_system.Name,
+                                Type__c = sf_system.Type__c,
+                                ParentID = null,
+                                level = 0
+                            };
+
+                            if (b.ByggSfId != null && sf_system.LocationId != b.ByggSfId)
+                            {
+                                asset.LocationId = b.ByggSfId;
+                                SaveSFAssetRecord(conn, asset);
+                            }
+
+                            result.Existing.Add(asset);
+
+                            var assets = GetAssetLevel2FromOracle(connection, a.Asset_Row_ID);
+
+                            foreach (var comp in assets)
+                            {
+                                result.ComponentsProcessed += 1;
+
+                                var sf_asset = GetSfAssetRecord(conn, comp.Assetlevel2rowid);
+
+                                if (SafeCount(sf_asset) == 0 || string.IsNullOrEmpty(sf_asset.asset_sf_id) || sf_asset.asset_sf_id == "System.Object[]")
+                                {
+
+                                    var findProd = GetSiebelProductBundle(connection, comp.PART_NUM);
+
+                                    string systemnameL2;
+                                    if (findProd.Count == 2)
+                                    {
+                                        var match = findProd.FirstOrDefault(x => string.Equals(x.ROW_ID, comp.PROD_ID, StringComparison.OrdinalIgnoreCase));
+                                        systemnameL2 = match is not null && !string.IsNullOrEmpty(match.navn) ? match.navn : comp.ProduktLevel2;
+                                    }
+                                    else
+                                    {
+                                        systemnameL2 = comp.ProduktLevel2;
+                                    }
+
+                                    string systemNameL2Search;
+                                    if (!string.IsNullOrEmpty(systemnameL2) && systemnameL2.Trim().IndexOf(" FANCOIL", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    {
+                                        systemNameL2Search = "% FANCOIL";
+                                        result.Messages.Add("Hit : " + systemnameL2);
+                                    }
+                                    else
+                                    {
+                                        systemNameL2Search = systemnameL2.Replace("AGGREGAT  (36)", "AGGREGAT (36)").Replace("STYRING  (36)", "STYRING (36)");
+                                    }
+
+                                    var prodComp = GetSfProduct2(systemNameL2Search, "Component", conn);
+
+                                    AssetRecord2 componentSave;
+
+                                    if (prodComp is not null && !string.IsNullOrWhiteSpace(prodComp.Id))
+                                    {
+
+                                        LogHelper.WriteLine("   --e-- Creating level 2 - " + systemnameL2 + "[" + comp.Assetlevel2rowid + "]");
+                                        result.Messages.Add("   --e-- Creating level 2 - " + systemnameL2 + "[" + comp.Assetlevel2rowid + "]");
+
+                                        var componentRecord = new AssetRecord2()
+                                        {
+                                            Name = systemnameL2,
+                                            Type__c = "Component",
+                                            SerialNumber = null,
+                                            InstallDate = a.Opprettet,
+                                            OperatingHours__c = null,
+                                            OwnerId = buildownerid,
+                                            productid = prodComp.Id,
+                                            BusinessSegment = prodComp.BusinessSegment__c,
+                                            LocationId = null,
+                                            AccountId = accountid,
+                                            Description = null,
+                                            BusinessSegment__c = a.PROD_CATG_CD,
+                                            Condition__c = "TG0",
+                                            ConditionNote__c = null,
+                                            Manufacturer__c = null,
+                                            ServedArea__c = a.Betjener,
+                                            ParentID = asset_sf_id
+                                        };
+
+                                        var compPostResult = PostAssetComposite(sf_token, componentRecord, ocpKey, compositeUrl, "refAsset");
+                                        var compResponse = GetCompositeResponseByRef(compPostResult, "refAsset");
+
+                                        string compErr = null;
+                                        string compSfId = null;
+
+                                        if (compResponse is not null)
+                                        {
+                                            if (compResponse.httpStatusCode == 200 || compResponse.httpStatusCode == 201)
+                                            {
+                                                compSfId = GetBodyId((JObject)compResponse.body);
+                                            }
+                                            else
+                                            {
+                                                compErr = GetBodyError(compResponse.body);
+                                            }
+                                        }
+                                        else
+                                        {
+                                            compErr = compPostResult.errmsg;
+                                        }
+
+                                        componentSave = new AssetRecord2()
+                                        {
+                                            asset_id = comp.Assetlevel2rowid,
+                                            Name = systemnameL2,
+                                            Type__c = "Component",
+                                            SerialNumber = null,
+                                            InstallDate = a.Opprettet,
+                                            OperatingHours__c = null,
+                                            OwnerId = buildownerid,
+                                            LocationId = null,
+                                            AccountId = accountid,
+                                            Description = a.Systembeskrivelse2,
+                                            BusinessSegment__c = a.PROD_CATG_CD,
+                                            Condition__c = "TG0",
+                                            ConditionNote__c = null,
+                                            Manufacturer__c = null,
+                                            ServedArea__c = a.Betjener,
+                                            ParentID = asset_sf_id,
+                                            level = 1,
+                                            errmsg = compErr,
+                                            asset_sf_id = compSfId
+                                        };
+                                    }
+                                    else
+                                    {
+                                        componentSave = new AssetRecord2()
+                                        {
+                                            asset_id = comp.Assetlevel2rowid,
+                                            Name = systemnameL2,
+                                            Type__c = "Component",
+                                            SerialNumber = null,
+                                            InstallDate = a.Opprettet,
+                                            OperatingHours__c = null,
+                                            OwnerId = buildownerid,
+                                            LocationId = null,
+                                            AccountId = accountid,
+                                            Description = a.Systembeskrivelse2,
+                                            BusinessSegment__c = a.PROD_CATG_CD,
+                                            Condition__c = "TG0",
+                                            ConditionNote__c = null,
+                                            Manufacturer__c = null,
+                                            ServedArea__c = a.Betjener,
+                                            ParentID = asset_sf_id,
+                                            level = 1,
+                                            errmsg = "Compnent not found in products",
+                                            asset_sf_id = null
+                                        };
+                                    }
+
+                                    SaveSFAssetRecord(conn, componentSave);
+
+                                    if (string.IsNullOrEmpty(componentSave.errmsg) && !string.IsNullOrEmpty(componentSave.asset_sf_id))
+                                    {
+                                        result.Created.Add(componentSave);
+                                    }
+                                    else
+                                    {
+                                        result.Failed.Add(componentSave);
+                                    }
+                                }
+                                else
+                                {
+                                    result.Existing.Add(new AssetRecord2()
+                                    {
+                                        asset_id = sf_asset.asset_id,
+                                        asset_sf_id = sf_asset.asset_sf_id,
+                                        Name = sf_asset.Name,
+                                        Type__c = sf_asset.Type__c,
+                                        ParentID = sf_asset.ParentID,
+                                        level = 1
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
             }
 
             return result;
@@ -2504,6 +3410,16 @@ WHEN NOT MATCHED THEN INSERT (
             }
 
             return 1;
+        }
+
+        private static string BuildNextUrl(string apiUrl, string nextRecordsUrl)
+        {
+            if (Uri.IsWellFormedUriString(nextRecordsUrl, UriKind.Absolute)) return nextRecordsUrl;
+            int queryIndex = nextRecordsUrl.IndexOf("/query/", StringComparison.OrdinalIgnoreCase);
+            string relative = queryIndex >= 0
+                ? "/salesforce/v1" + nextRecordsUrl.Substring(queryIndex)
+                : nextRecordsUrl;
+            return apiUrl.TrimEnd('/') + "/" + relative.TrimStart('/');
         }
 
         #endregion

@@ -53,7 +53,7 @@ namespace MigrateFokusToSF
                 List<SfContactRow> existing = GetExisting(conn, c.FkRowId);
                 
                 var mailToUse = apiurl.Contains("-test") ? MigrateAccount.ConvertToInvalidEmail(c.Email, c.FirstName + "." + c.LastName) : MakeSafeEmail(c.Email);
-                var sfContact = GetContact(conn, mailToUse, ocpkey, apiurl, sfToken);
+                var sfContact = GetContact(conn, mailToUse, ocpkey, apiurl, sfToken, c.SfContactId);
 
                 if(existing.Count > 1)
                 {
@@ -561,7 +561,7 @@ namespace MigrateFokusToSF
             }
         }
 
-        public static JObject GetContact(SqlConnection conn, string value, string ocpkey, string apiurl, string sfToken)
+        public static JObject GetContact(SqlConnection conn, string value, string ocpkey, string apiurl, string sfToken, string sfId = null)
         {
 
             string token2 = MigrateAccount.GetSalesforceTokenProd();

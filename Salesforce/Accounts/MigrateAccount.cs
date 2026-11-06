@@ -24,7 +24,7 @@ using System.Xml.Linq;
 namespace MigrateFokusToSF
 {
 
-    static class MigrateAccount
+    public static class MigrateAccount
     {
 
         public static JArray GetAccountIDs(string ids, string ocpkey, string apiurl)
@@ -208,8 +208,10 @@ CREATE TABLE tbl_sf_user (
                 string tokenEmp = SFToken.GetTokenEmps(EmpsKeys);
                 //var dpCustomersProd = GetAllDPCustomers(ocpkey, tokenProd, produrl, "210");
                 //SaveDPCustomers(conn, dpCustomersProd);
-                // SyncDpData(conn, tokenEmp, EmpsKeys, tokenEmp, produrl)
+
+                //SyncDpData(conn, tokenEmp, EmpsKeys, tokenEmp, produrl)
                 //Dim results = SyncLocalSfAccountsFromSalesforce(conn, connection, SfToken, produrl, ocpkey, tokenProd, CustKeys)
+
                 UpdateDPAccounts(conn, tokenProd, false, produrl, ocpkey, CustKeys, tokenEmp, EmpsKeys, connection, env, sourceUrl, sourceOcpKey, sourceCustKeys);
             }
             // SaveDPCustomers(conn, dpCustomersProd)
@@ -653,7 +655,7 @@ CREATE TABLE tbl_sf_user (
             return value.Substring(0, atPosition);
 
         }
-        private static string BuildNextSalesforceUrl(string baseUrl, string nextRecordsUrl)
+        public static string BuildNextSalesforceUrl(string baseUrl, string nextRecordsUrl)
         {
 
             if (string.IsNullOrWhiteSpace(nextRecordsUrl))
@@ -4091,7 +4093,9 @@ VALUES (
             string sql = @"SELECT *
  FROM tbl_dP_customers
  WHERE paymentStatus = 'N' 
-AND customerId='2014969' order by Name;";
+
+order by Name;";
+            //AND customerId in ('2004153','2006090','2005131')
 
             using (var cmd = connection.CreateCommand())
             {
@@ -4427,7 +4431,7 @@ AND customerId='2014969' order by Name;";
             }
 
             var processedAccounts = new List<SfAccount>();
-            string customerId = "2014969";
+            //string customerId = "2006090";
             //string Orgnr = "968044923";
 
             int index = 0;
