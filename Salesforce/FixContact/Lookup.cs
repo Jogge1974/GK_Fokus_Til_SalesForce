@@ -46,7 +46,7 @@ namespace MigrateFokusToSF
 
     public static class SalesforceContactModule
     {
-        public static void LookUpContacts(string sftoken, string apiurl, string ocpkey, IEnumerable<string> dep, OracleConnection connection, SqlConnection conn)
+        public static void LookUpContacts(string sftoken, string apiurl, string ocpkey, string dep, OracleConnection connection, SqlConnection conn)
         {
             try
             {

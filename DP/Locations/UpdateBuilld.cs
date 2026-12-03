@@ -574,8 +574,14 @@ WHERE
             // Uppdaterar tbl_dP_Bygg med nya Bygg som kommit in till Dataplattformen
             GetAllDPBuildings(ocpkey, token, url, conn);
 
-            ////// Uppdaterar SystemIdReferenser i Dataplattformen
+            //// Uppdaterar SystemIdReferenser i Dataplattformen
             //UpdateDP_ByggSystemID(ocpkey, token, url, conn, env);
+        }
+
+        public static void GetDataplattformBygg(SqlConnection conn, string ocpkey, string token, string url, string env)
+        {
+            // Uppdaterar tbl_dP_Bygg med nya Bygg som kommit in till Dataplattformen
+            GetAllDPBuildings(ocpkey, token, url, conn);
         }
 
         public static void UpdateDP_ByggSystemID(string ocpKey, string token, string url, SqlConnection conn, string env, string companyId = "210")

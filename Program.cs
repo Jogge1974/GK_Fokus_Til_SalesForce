@@ -19,7 +19,7 @@ namespace MigrateFokusToSF
         {
 
             // Hovedjobb – én av: Avtale, Assets, Warehouse, Techvask, Kunde, NyaProsjekt, AvtaleReport, ProsjektReport, fixjobs
-            string Job = "UpdateAvtalelinjer"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / NyaProsjekt / ...
+            string Job = "AssetsLevel2SomSaknasEfterKvalitetskontroll"; // "Avtale" / "Kunde" / "Assets" / "Techvask" / NyaProsjekt / ...
                                         // Under-jobb – brukes kun når Job = "fixjobs" (ReportDpOwnerCase, MigrateToSql, FixContact,
                                         // FixBuilding, FixUAT, FixContactPhone, FixAssets, DeleteWO, FixPrivKunde, Prod2Test,
                                         // GetByggContactIdAndAvtaleID, SyncContractStartDates, SyncSalesforceLocationsToBygg)
@@ -178,6 +178,8 @@ namespace MigrateFokusToSF
                             // 10. Maintplant
 
                             string speciellAvtale = "";
+                            //string speciellAvtale = "'1-5WMH43','1-69V60I'";
+                            //string speciellAvtale = "'1-HU2CLN','1-G8ROK2','1-HTH3BQ','1-DW4P09','1-DW49JA','1-DAZAY8','1-DW4P18','1-DW3T5T','1-GVU1ZY','1-I8P4VB'";
                             //string speciellAvtale = "'1-7JL4DP','1-A71BG8','1-GI4UK6'";
 
                             //jobId = $"Avtaler-{DateTime.Now:yyyyMMdd-HHmmss}";
@@ -186,13 +188,13 @@ namespace MigrateFokusToSF
                             //GetOracleContactData.ProcessAvtaler(conn, connection, dep, customerConfig, ocpkey, url, 0, speciellAvtale: speciellAvtale);
                             //LogHelper.WriteLine("Ferdig jobb");
 
-                            //// Viktig for å flushe logger
-                            //Serilog.Log.CloseAndFlush();
-                            //jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
-                            //LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                            //LogHelper.WriteLine("Starter jobb");
-                            //sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
-                            //LogHelper.WriteLine("Ferdig jobb");
+                            // Viktig for å flushe logger
+                            Serilog.Log.CloseAndFlush();
+                            jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
+                            LogHelper.WriteLine("Ferdig jobb");
 
                             //// Viktig for å flushe logger
                             //Serilog.Log.CloseAndFlush();
@@ -238,38 +240,112 @@ namespace MigrateFokusToSF
                             // CreateOrUpdateMaintPlan(connection,)
                             // CheckContractDiffAsync(conn, token, url, "20022")
 
-                            if (Env == "PROD")
-                            {
-                                UpdateBuilding.SyncBygg(conn, ocpkey, tokenBuildingProd, url, Env);
-                                LogHelper.WriteLine("Ferdig jobb SyncBygg");
-                            }
-                            else
-                            {
-                                UpdateBuilding.SyncBygg(conn, ocpkey, tokenBuildingProd, url, Env);
-                                LogHelper.WriteLine("Ferdig jobb SyncBygg");
-                            }
+                            //if (Env == "PROD")
+                            //{
+                            //    UpdateBuilding.SyncBygg(conn, ocpkey, tokenBuildingProd, url, Env);
+                            //    LogHelper.WriteLine("Ferdig jobb SyncBygg");
+                            //}
+                            //else
+                            //{
+                            //    UpdateBuilding.SyncBygg(conn, ocpkey, tokenBuildingProd, url, Env);
+                            //    LogHelper.WriteLine("Ferdig jobb SyncBygg");
+                            //}
 
                             break;
                         }
 
-                    // SalesforceLocationService.fixMissingBuildings(conn, url, ocpkey)
-                    // ProcessAvtaler(conn, connection, "20024", customerConfig, url, ocpkey, 0)
+                    case "UpdateByggId":
+                        {
+                            string speciellAvtale = "";
+                            //string speciellAvtale = "'1-5WMH43','1-69V60I'";
 
+                            string jobId = $"UpdateByggId-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            GetOracleContactData.UppdateraByggId(conn, connection, dep, speciellAvtale);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
                     case "Assets":                  //Jörgens
                         {
-                            string speciellAvtale = "'1-DYLWIR'";
+                            string speciellAvtale = "'1-1Y4P-69'";
                             //string speciellAvtale = "'1-76ZX8C','1-CJVMA6','1-DJ4WW1','1-GVJYFW','1-HIHFLE'";
 
                             string jobId = $"Asset-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             LogHelper.WriteLine("Starter jobb");
-                            //sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env);
-                            sfAssets.UpdateSFAssetsSomInteFinnsPaBygget(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
+                            sfAssets.UpdateSFAssets(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
+                            //sfAssets.UpdateSFAssetsSomInteFinnsPaBygget(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
                             LogHelper.WriteLine("Ferdig jobb");
                             Serilog.Log.CloseAndFlush();
                             break;
                         }
+                    case "AssetsSomSaknasEfterKvalitetskontroll":                  //Jörgens
+                        {
+                            string jobId = $"AssetsSomSaknasEfterKvalitetskontroll-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            sfAssets.UpdateSFAssetsSomSaknasEfterKvalitetskontroll(conn, connection, token, ocpkey, url, Env);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+                    case "AssetsLevel2SomSaknasEfterKvalitetskontroll":                  //Jörgens
+                        {
+                            string costCenter = AppConfig.AllCostCenteres;
+                            string jobId = $"AssetsLevel2SomSaknasEfterKvalitetskontroll-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            sfAssets.UpdateSFAssetsLevel2SomSaknasEfterKvalitetskontroll(conn, connection, token, ocpkey, url, Env, costCenter);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+                    case "UppdateraTemp_Salesforcelocations":
+                        {
+                            string jobId = $"UppdateraTemp_Salesforcelocations-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            GetOracleByggData.GetLocationsFromSalesForce(conn, ocpkey, url);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+                    case "UppdateraAssetsMedLocationIdFromSalesForce":
+                        {
+                            string jobId = $"UppdateraAssetsMedLocationIdFromSalesForce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            sfAssets.UppdateraAssetsMedLocationIdFromSalesForce(conn, token, ocpkey, url);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+                    case "KompletteraAssets":                  //Det finns Assets som vi tror har uppdaterats men som saknas i Salesforce. 
+                        {
+                            string speciellAvtale = "'1-6S2DSG'";
+                            //string speciellAvtale = "'1-76ZX8C','1-CJVMA6','1-DJ4WW1','1-GVJYFW','1-HIHFLE'";
 
+                            string jobId = $"KompletteraAssets-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            sfAssets.KollaAttAssetsVerkligenFinnsISF(conn, connection, token, ocpkey, url, dep, Env, speciellAvtale: speciellAvtale);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+                        case "TekniskDataMedSqlUrval":                  //Jörgens
+                        {
+                            Serilog.Log.CloseAndFlush();
+                            AttSync.SyncAllAttributeDefinitions(token, conn, url, ocpkey);
+                            string jobId = $"Techinfo-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+                            Attribute.ProcessSfComponentsTechInfoMedSqlUrval(conn, connection, token, ocpkey, url);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            break;
+                        }
                     case "Techvask":
                         {
                             string jobId = $"Techinfo-Vask{DateTime.Now:yyyyMMdd-HHmmss}";
@@ -293,9 +369,8 @@ namespace MigrateFokusToSF
                             string jobId = $"Kunde-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             LogHelper.WriteLine("Starter jobb");
-                            // Prosjekter + arbeidsordrer prestages for eier-fallback (steg 2/3: prosjektleder-ansattnr).
-                            //int Antall = Projects.GetDpProjectsToLocalAsync(conn, tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
-                            //string Antall2 = Projects.GetAllDPWorkOrders(ocpKeyProd2, tokenWorkProd, AppConfig.ApiUrl("PROD"), conn);
+                            //int Antall = Projects.GetDpProjectsToLocalAsync(conn, dp_tokenProjProd, AppConfig.ApiUrl("PROD")).GetAwaiter().GetResult();
+                            //string Antall2 = Projects.GetAllDPWorkOrders(ocpKeyProd2, dp_tokenWorkOrderProd, AppConfig.ApiUrl("PROD"), conn);
                             // Kunde-info leses alltid fra dP PROD (kilde); skrives til Env sitt dP (mål).
                             if (Env == "TEST")
                             {
@@ -463,22 +538,6 @@ namespace MigrateFokusToSF
                             Serilog.Log.CloseAndFlush();
                             break;
                         }
-                    //case "NyaByggTillSalesforce":        //Leta upp NYA byggnader från Aktiva avtal i Fokus. Finns inte bygget i SalesForce - skapa upp det!                          //Jörgens
-                    //    {
-                    //        // OBS!! LÄGG TILL KONTROLL PÅ LISTA MED GILTIGA POSTNUMMER - Finns i excel (har nog fått av Christina på mail)
-
-                    //        string jobId = $"UppdateraSalesforceByggTillTbl_Sf_Bygg-{DateTime.Now:yyyyMMdd-HHmmss}";
-                    //        LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
-                    //        LogHelper.WriteLine("Starter jobb");
-
-                    //        //Hämtar Byggnader från Salesforce, läser in dessa till tbl_sf_bygg
-                    //        GetOracleByggData.SyncByggFraOracleToSalesForce(conn, connection, token, ocpkey, url);
-                    //        //UpdateBuilding.SyncBygg(conn, ocpkey, tokenBuildingProd, url, Env);
-
-                    //        LogHelper.WriteLine("Ferdig jobb");
-                    //        Serilog.Log.CloseAndFlush();
-                    //        break;
-                    //    }   // Bygg
 
                     case "NyeByggPaAktiveAvtalerTilSalesforce":        //Leta upp NYA byggnader från Aktiva avtal i Fokus. Finns inte bygget i SalesForce - skapa upp det!                          //Jörgens
                         {
@@ -486,11 +545,27 @@ namespace MigrateFokusToSF
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             LogHelper.WriteLine("Starter jobb");
 
-                            //Hämtar Byggnader från Salesforce, läser in dessa till tbl_sf_bygg
-                            GetOracleByggData.GetLocationsFromSalesForce(conn, ocpkey, url);
-                            GetOracleByggData.SyncByggFraOracleToSalesForce(conn, connection, token, ocpkey, url);
+                            //OBS!! Uppdatera temp-tabellerna först med "UppdateraTemporaraByggtabeller" innan du kör detta jobb. Annars blir det inga byggnader att uppdatera.
 
-                            MsgBoxResult result = Interaction.MsgBox("Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce", MsgBoxStyle.OkOnly, "Info");
+                            //Hämtar Byggnader från Salesforce, läser in dessa till tbl_sf_bygg
+                            //UpdateBuilding.GetDataplattformBygg(conn, ocpkey, tokenBuildingProd, url, Env);
+                            GetOracleByggData.SyncByggFraOracleToSalesForceNy(conn, connection, token, ocpkey, url);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }   // Bygg
+
+                    case "UppdateraTbl_Sf_Bygg_SaViFarBortL":        //Leta upp NYA byggnader från Aktiva avtal i Fokus. Finns inte bygget i SalesForce - skapa upp det!                          //Jörgens
+                        {
+                            string jobId = $"UppdateraTbl_Sf_Bygg_SaViFarBortL-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+
+                            GetOracleByggData.UppdateraByggItbl_sf_bygg_med_korrekt_byggId(conn, connection);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
                             LogHelper.WriteLine("Ferdig jobb");
                             Serilog.Log.CloseAndFlush();
                             break;
@@ -548,7 +623,7 @@ namespace MigrateFokusToSF
                             break;
                         }
 
-                    case "UpdateDataplattformenWithIdFromSalesforce":  //PROVATKUNDER
+                    case "UpdateDataplattformenWithIdFromSalesforce":  //GÆLLER KUNDER - INTE LOCATIONS
                         {
                             var jobId = $"UpdateDataplattformenWithIdFromSalesforce-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
@@ -565,7 +640,7 @@ namespace MigrateFokusToSF
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
 
                             //OM ALLA BYGG SKA UPPDATERAS: dep="".
-                            dep = "20090";
+                            dep = "";
 
                             Bygg.UpdateTblSfByggWithSalesforceId(dep, token, url_sf, ocpkey_sf, conn);
                             break;
@@ -577,7 +652,21 @@ namespace MigrateFokusToSF
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
 
                             string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, BuildingConfig.ClientId, BuildingConfig.ClientSecret, BuildingConfig.Scope, BuildingConfig.OcpSubscriptionKey);
-                            Bygg.GetAndUpdateDpWithSalesforceId(dep, token_dp, url, BuildingConfig.Url, BuildingConfig.OcpSubscriptionKey, conn);
+
+                            UpdateBuilding.GetDataplattformBygg(conn, ocpkey, tokenBuildingProd, url, Env);
+                            //Bygg.GetAndUpdateDpWithSalesforceIdSpecial(token_dp, url, BuildingConfig.Url, BuildingConfig.OcpSubscriptionKey, conn);
+                            break;
+                        }
+
+                    case "UpdateDataplattformenWithLocationIdFromSalesforceSpecial":     //Bygg - uppdatera Dataplattformens Bygg med korrekt ExternalId från Salesforce
+                        {
+                            var jobId = $"UpdateDataplattformenWithLocationIdFromSalesforce-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            string token_dp = dpUtil.RequestToken(customerConfig.TokenUrl, BuildingConfig.ClientId, BuildingConfig.ClientSecret, BuildingConfig.Scope, BuildingConfig.OcpSubscriptionKey);
+
+                            UpdateBuilding.GetDataplattformBygg(conn, ocpkey, tokenBuildingProd, url, Env);
+                            Bygg.GetAndUpdateDpWithSalesforceId(token_dp, url, BuildingConfig.Url, BuildingConfig.OcpSubscriptionKey, conn);
                             break;
                         }
 
@@ -593,6 +682,14 @@ namespace MigrateFokusToSF
                             break;
                         }
 
+                    case "UppdateraTbl_Sf_ByggMedOracledata":
+                        {
+                            var jobId = $"UppdateraTbl_Sf_ByggMedOracledata-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+
+                            Locations1.UppdateraTbl_Sf_Bygg_MedOracleData(conn, connection);
+                            break;
+                        }
                     case "HamtaAllaContracLineItemsFromSalesforceTillTbl_Salesforce_ContractLineItems":
                         {
                             var jobId = $"ContractLineItems-{DateTime.Now:yyyyMMdd-HHmmss}";
@@ -634,12 +731,24 @@ namespace MigrateFokusToSF
                             break;
                         }
 
-                    case "SyncSalesforceLocationsToBygg":
+                    case "SyncSalesforceLocationsToTbl_Sf_Bygg":
                         {
-                            string jobId = $"FixJobs-SalesforceLocationsToBygg-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            string jobId = $"SyncSalesforceLocationsToTbl_Sf_Bygg-{DateTime.Now:yyyyMMdd-HHmmss}";
                             LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
                             LogHelper.WriteLine($"Starter jobb - synkroniserer Salesforce Location til tbl_sf_Bygg (Env={Env})");
                             SalesforceLocationToByggSync.Run(conn, token, url, ocpkey);
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
+                    case "GetSalesforceLocationsIdToTbl_Sf_Bygg":
+                        {
+                            // Leta upp om det finns ett sf-id i Salesforce før bygg som saknar bygg_sf_id i tbl_sf_bygg
+                            string jobId = $"GetSalesforceLocationsIdToTbl_Sf_Bygg-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine($"Starter jobb - henter Salesforce Location Id til tbl_sf_Bygg (Env={Env})");
+                            SalesforceLocationToByggSync.Run2(conn, token, url, ocpkey);
                             LogHelper.WriteLine("Ferdig jobb");
                             Serilog.Log.CloseAndFlush();
                             break;
@@ -709,6 +818,91 @@ namespace MigrateFokusToSF
 
 
 
+
+
+/* ******************************************************************************************************************************** */
+/* ******************************************************************************************************************************** */
+/* *******************           KVALITETSKONTROLLER                                               ******************************** */
+/* ******************************************************************************************************************************** */
+/* ******************************************************************************************************************************** */
+
+
+                    // Kvalitetsgranskningsavsnittet
+                    //BYGG
+                    case "UppdateraTemporaraByggtabeller":        //Hæmta Bygg från alla tre källor (Salesforce, Fokus, Dataplattformen) och uppdatera temporära tabeller för att kunna jämföra dessa.                          //Jörgens
+                        {
+                            string jobId = $"UppdateraTemporaraByggtabeller-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+
+                            QualityCheck.UppdateraTempbyggtabeller(conn, connection, token, ocpkey, url);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }   // Bygg
+
+                    //AVTAL
+                    case "UppdateraTemporaraAvtal":        //Hæmta Bygg från alla tre källor (Salesforce, Fokus, Dataplattformen) och uppdatera temporära tabeller för att kunna jämföra dessa.                          //Jörgens
+                        {
+                            string jobId = $"UppdateraTemporaraAvtal-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+
+                            QualityCheck.UppdateraTempAvtaltabeller(conn, connection, dep, token, ocpkey, url);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }   
+
+                    //ACCOUNTS
+                    case "UppdateraTemporaraAccounts":        //Hæmta Bygg från alla tre källor (Salesforce, Fokus, Dataplattformen) och uppdatera temporära tabeller för att kunna jämföra dessa.                          //Jörgens
+                        {
+                            string jobId = $"UppdateraTemporaraAccounts-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+
+                            QualityCheck.UppdateraTempAccounttabeller(conn, connection, dep, token, ocpkey, url);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }   
+
+                    //ACCOUNTS
+                    case "UppdateraTemporaraAssets":        //Hæmta Bygg från alla tre källor (Salesforce, Fokus, Dataplattformen) och uppdatera temporära tabeller för att kunna jämföra dessa.                          //Jörgens
+                        {
+                            string jobId = $"UppdateraTemporaraAssets-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+
+                            QualityCheck.UppdateraTempAssettabeller(conn, connection, dep, token, ocpkey, url);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+
+                    //ACCOUNTS
+                    case "UppdateraSpecialTemporaraAssets":        //Hæmta Bygg från alla tre källor (Salesforce, Fokus, Dataplattformen) och uppdatera temporära tabeller för att kunna jämföra dessa.                          //Jörgens
+                        {
+                            string jobId = $"UppdateraSpecialTemporaraAssets-{DateTime.Now:yyyyMMdd-HHmmss}";
+                            LogHelper.Logger = LoggerFactory.CreateJobLogger(jobId);
+                            LogHelper.WriteLine("Starter jobb");
+
+                            QualityCheck.UppdateraSpecialTemporaraAssettabeller(conn, connection, token, ocpkey, url);
+
+                            //Gløm inte uppdatera Dataplattformen med SalesforceId - UpdateDataplattformenWithLocationIdFromSalesforce
+                            LogHelper.WriteLine("Ferdig jobb");
+                            Serilog.Log.CloseAndFlush();
+                            break;
+                        }
+                    /* ******************************************************************************************************************************** */
 
 
 
@@ -823,8 +1017,8 @@ namespace MigrateFokusToSF
 
                                 case "FixContact":
                                     {
-                                        IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
-                                        SalesforceContactModule.LookUpContacts(token, url, ocpkey, deps, connection, conn);
+                                        //IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
+                                        SalesforceContactModule.LookUpContacts(token, url, ocpkey, dep, connection, conn);
                                         break;
                                     }
 
@@ -842,8 +1036,8 @@ namespace MigrateFokusToSF
 
                                 case "FixContactPhone":
                                     {
-                                        IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
-                                        ContactRela.FixContactPhone(token, url, ocpkey, conn, connection, deps);
+                                        //IEnumerable<string> deps = new[] { AppConfig.DefaultDepartmentId };
+                                        //ContactRela.FixContactPhone(token, url, ocpkey, conn, connection, deps);
                                         break;
                                     }
 

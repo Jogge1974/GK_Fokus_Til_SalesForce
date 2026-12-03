@@ -310,7 +310,7 @@ SELECT /*+ ALL_ROWS */
        T19.NAME as Produkt,
        T26.PROD_ID,
        T26.QTY,
-       T26.REGISTERED_DT as Opprettet,
+       COALESCE(T26.install_dt, T26.REGISTERED_DT, T26.CREATED) as Opprettet,
        T10.INTEGRATION_ID,
        T26.EFFICIENCY_RATING,
        T10.NAME as Kunde,

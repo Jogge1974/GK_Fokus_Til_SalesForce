@@ -59,7 +59,7 @@ namespace MigrateFokusToSF
 
         }
 
-        public static void FixContactPhone(string accessToken, string apiUrl, string ocpKey, SqlConnection conn, OracleConnection oracleConn, IEnumerable<string> dep)
+        public static void FixContactPhone(string accessToken, string apiUrl, string ocpKey, SqlConnection conn, OracleConnection oracleConn, string dep)
         {
             var Avtaler = GetOracleContactData.GetAvtalerNOfromOracle(oracleConn, dep);
             foreach (var av in Avtaler)
@@ -320,7 +320,7 @@ namespace MigrateFokusToSF
         public static void UppdateraKontakterPaAvtal(string koststed, string accessToken, string apiUrl, string ocpKey, SqlConnection conn, OracleConnection oracleConn, string specielleAvtaler = "")
         {
 
-            string soql = $"SELECT Id, Name, CostCenterId__c FROM ServiceContract WHERE ContactId=null and CostCenterId__c='{koststed}'";
+            string soql = $"SELECT Id, Name, CostCenterId__c FROM ServiceContract WHERE ContactId=null and CostCenterId__c in ({koststed}";
             List<JObject> avtalerSalesForce = Utilities.GetDataFromSalesforce(soql, accessToken, ocpKey, apiUrl);
 
             if (avtalerSalesForce != null)
@@ -335,7 +335,7 @@ namespace MigrateFokusToSF
                     oracleAvtalsId = specielleAvtaler;
                 }
 
-                var fokusavtaler = GetOracleContactData.GetAvtalerNOfromOracle(oracleConn, new List<string> { koststed }, speciellAvtale: oracleAvtalsId);
+                var fokusavtaler = GetOracleContactData.GetAvtalerNOfromOracle(oracleConn, koststed, speciellAvtale: oracleAvtalsId);
 
                 foreach (var avtal in fokusavtaler)
                 {

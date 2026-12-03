@@ -59,6 +59,28 @@ namespace MigrateFokusToSF
             return result;
         }
 
+        public static List<string> GetDataFromSqlServerAsString(SqlConnection conn, string sql)
+        {
+            var result = new List<string>();
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        for (int i = 0; i < reader.FieldCount; i++)
+                        {
+                            result.Add(reader.GetValue(i).ToString());
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
         public static void PostDataToSqlServer(SqlConnection conn, string sql)
         {
             using (var cmd = conn.CreateCommand())
@@ -474,7 +496,34 @@ namespace MigrateFokusToSF
 
         }
 
-        public static List<JsonElement> GetBuildingFromDataplattformenByBuildingId(string ocpKey, string token, string url, string buildingId, string companyId = "210")
+        public static JObject GetBuildingFromDataplattformenById(string ocpKey, string token, string url, string id, string companyId = "210")
+        {
+            using (var client = new HttpClient())
+            {
+
+                // Headers
+                client.DefaultRequestHeaders.Clear();
+                client.DefaultRequestHeaders.Add("Ocp-Apim-Subscription-Key", ocpKey);
+                client.DefaultRequestHeaders.Add("Ocp-Apim-Trace", "true");
+                client.DefaultRequestHeaders.Add("api-version", "1");
+                client.DefaultRequestHeaders.Add("Authorization", $"Bearer {token}");
+
+                string baseUri = $"{url}/buildingdataplatform/v1/Buildings/{id}";
+
+                string requestUri = baseUri;
+
+                var response = client.GetAsync(requestUri).GetAwaiter().GetResult();
+                response.EnsureSuccessStatusCode();
+
+                // Read JSON body
+                string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                var doc = JObject.Parse(json);
+
+                return doc;
+            }
+        }
+
+        public static List<JsonElement> GetBuildingFromDataplattformenByBuildingId(string ocpKey, string token, string url, string prop, string buildingId, string companyId = "210")
         {
 
             var result = new List<JsonElement>();
@@ -489,7 +538,7 @@ namespace MigrateFokusToSF
                 client.DefaultRequestHeaders.Add("api-version", "1");
                 client.DefaultRequestHeaders.Add("Authorization", $"Bearer {token}");
 
-                string baseUri = $"{url}/buildingdataplatform/v1/Buildings?buildingId={buildingId}&companyId={companyId}";
+                string baseUri = $"{url}/buildingdataplatform/v1/Buildings?{prop}={buildingId}&companyId={companyId}";
 
                 string requestUri = baseUri;
 

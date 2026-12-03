@@ -31,7 +31,7 @@ namespace MigrateFokusToSF
             return string.Join(",", depList.Select(d => "'" + d.Replace("'", "''") + "'"));
         }
 
-        public static List<Domain.Models.AvtaleRow> GetAvtalerNOfromOracle(OracleConnection connection, IEnumerable<string> depList, bool allDepartments = false, string speciellAvtale = "")
+        public static List<Domain.Models.AvtaleRow> GetAvtalerNOfromOracle(OracleConnection connection, string dep, bool allDepartments = false, string speciellAvtale = "")
         {
 
             var result = new List<Domain.Models.AvtaleRow>();
@@ -39,16 +39,19 @@ namespace MigrateFokusToSF
             var depParams = new List<string>();
             int index = 0;
 
-            // allDepartments=True (brukt av prestage) henter ALLE avdelinger – dropper dept-filteret.
-            // Eksisterende kallere (allDepartments=False) beholder dept-avgrensningen uendret.
-            string deptClause = "";
+            //// allDepartments=True (brukt av prestage) henter ALLE avdelinger – dropper dept-filteret.
+            //// Eksisterende kallere (allDepartments=False) beholder dept-avgrensningen uendret.
+            //string deptClause = "";
 
-            if (!allDepartments)
-            {
-                deptClause = "AND T36.DEPT_NUM in (" + BuildOracleInList(depList) + ")";
-            }
+            //if (!allDepartments)
+            //{
+            //    deptClause = "AND T36.DEPT_NUM in (" + BuildOracleInList(depList) + ")";
+            //}
 
-            if(!string.IsNullOrEmpty(speciellAvtale))
+            string deptClause = dep != null ? $"AND T36.DEPT_NUM in ({dep})" : "";
+
+
+            if (!string.IsNullOrEmpty(speciellAvtale))
             {
                 speciellAvtale = " AND T44.ROW_ID in (" + speciellAvtale + ")";
             }
@@ -114,6 +117,15 @@ namespace MigrateFokusToSF
        T36.DEPT_NUM as DEPNO,
        T44.ALL_CON_FLG as PriceType,
        T36.NAME as DEPNAME,
+       T44.DESC_TEXT as Notat,
+       T44.AWARD_STAT_CD as AvtaleType,
+       T44.CUST_RFP_NUM	 as PrixIndex,
+       T44.PO_AMT as PrixProc,
+       T44.TURN_AMT as AntFakturaer,
+       T4.FRGHT_TERMS_CD as levbet,
+       T44.SIGNATURE_DT,
+       T44.VAL_ADD_PROG,
+       T44.SIGNATURE_NAME as FPReferanse,
        T44.AGREE_CD
   FROM SIEBEL.S_DOC_AGREE_BU   T1,
        SIEBEL.S_POSTN          T2,
@@ -264,6 +276,15 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                             PriceType = reader["PriceType"] is DBNull ? "N" : reader["PriceType"].ToString(),
                             PrePaid = reader["PrePaid"] is DBNull ? "N" : reader["PrePaid"].ToString(),
                             PO_NUM = reader["PO_NUM"].ToString(),
+                            Notat = reader["NOTAT"].ToString(),
+                            AvtaleType = reader["Avtaletype"].ToString(),
+                            PrixIndex = reader["PrixIndex"].ToString(),
+                            PrixProc = reader["PrixProc"].ToString(),
+                            AntFakturaer = reader["AntFakturaer"].ToString(),
+                            levbet = reader["levbet"].ToString(),
+                            KONTRAKT_DT = reader["signature_dt"].ToString(),
+                            PDANOTAT = reader["VAL_ADD_PROG"].ToString(),
+                            FPReferanse = reader["FPReferanse"].ToString(),
                             SERVICE_FLG = reader["SERVICE_FLG"].ToString(),
                             VALID_FLG = reader["VALID_FLG"].ToString(),
                             AMENDMENT = reader["AMENDMENT"].ToString(),
@@ -535,22 +556,13 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
 
             var list = new List<MigrateAccount.SfAccount>();
 
-            using (var cmd = new SqlCommand(@"
-        Select 
-            Id,
-            Name,
-            CustomerID__c,
-            CompanyRegistrationNumber__c,
-            errormsg,
-            createdt,
-            updatedt,
-            dp_row_id,
-            fk_row_id,
-            ExternalID__c,
-            costcenterno,
-            dpid
-        FROM tbl_sf_accounts where id like '00%' 
-    ", conn))
+            string sql = @"Select a.Id,a.Name,a.CustomerID__c,a.CompanyRegistrationNumber__c,a.errormsg,a.createdt,
+                                a.updatedt,a.dp_row_id,a.fk_row_id,a.ExternalID__c,a.costcenterno,a.dpid, s.IsPersonAccount
+                            FROM tbl_sf_accounts a
+                            LEFT JOIN tbl_temp_salesforceaccount s on a.CustomerID__c=s.CustomerID__c
+                            where a.id like '00%'";
+
+            using (var cmd = new SqlCommand(sql, conn))
             {
 
                 using (var r = cmd.ExecuteReader())
@@ -569,7 +581,8 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                             FkRowId = r["fk_row_id"].ToString(),
                             ExternalID__c = r["ExternalID__c"].ToString(),
                             costcenterno = r["costcenterno"].ToString(),
-                            dpid = r["dpid"].ToString()
+                            dpid = r["dpid"].ToString(),
+                            IsPersonAccount = r["IsPersonAccount"] is DBNull ? null : r["IsPersonAccount"].ToString()
                         });
                 }
             }
@@ -697,6 +710,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
             ExternalID__c,
             costcenterno,
             dpid
+            
         FROM tbl_sf_accounts
         WHERE TRIM(CustomerID__c) = TRIM(@reskontro)
           AND TRIM(CompanyRegistrationNumber__c) = TRIM(@orgno)
@@ -790,7 +804,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
             var accounts = LoadAllSfAccounts(conn);
 
             // 🔹 Hent avtaler fra Oracle
-            var avtaler = GetAvtalerNOfromOracle(oracleConn, new List<string>() { dep }, speciellAvtale: speciellAvtale).OrderBy(a => a.AvtaleNavn).ToList();
+            var avtaler = GetAvtalerNOfromOracle(oracleConn, dep, speciellAvtale: speciellAvtale).OrderBy(a => a.AvtaleNavn).ToList();
 
             // For Each rad In avtaler.Where(Function(x) x.AvtaleNavn = "Nesveien 29, Moss Jesu Kristi Kirke")
             int nr = 0;
@@ -801,8 +815,8 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                 nr += 1;
 
 
-                if (nr < 142)
-                    continue;
+                //if (nr > 50)
+                //    continue;
 
                 if (rad.AvtaleNavn == "BIOS, Serviceavtale" || rad.AvtaleNavn == "Havnelageret, serviceavtale")
                 {
@@ -832,7 +846,9 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
 
 
                 // 🔹 Finn konto (først presis, så fallback)
-                var account = LoadSfAccount(conn, rad.RESKONTRO, rad.ORGNO);
+                MigrateAccount.SfAccount account = accounts.FirstOrDefault(a => a.CustomerID__c == rad.RESKONTRO && a.CompanyRegistrationNumber__c == rad.ORGNO); 
+                if(account == null)
+                    account = accounts.FirstOrDefault(a => a.CustomerID__c == rad.RESKONTRO);
 
                 if (account is null)
                 {
@@ -856,7 +872,8 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                         OwnerId = MigrateAccount.Get_SFUser(rad.KAM2, conn).Sf_UserId,
                         OrderNumber__c = PoNum,
                         ContractID = null,
-                        ErrMsg = "  -- No account found for agreement"
+                        ErrMsg = "  -- No account found for agreement",
+                        ByggId = rad.BYGGID
                     };
                     Avtale.SaveSfAvtaleRecord(conn, @record).GetAwaiter().GetResult();
                     continue;
@@ -996,7 +1013,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
 
 
 
-                var AgreeResut = Avtale.UpdateSFAvtaleAsync(conn, oracleConn, rad.AVTALEID, apiurl, ocpkey, "", account, sfToken, ContactID);
+                var AgreeResut = Avtale.UpdateSFAvtaleAsync(conn, oracleConn, rad, apiurl, ocpkey, "", account, sfToken, ContactID);
                 ServiceContractId = AgreeResut.SfId;
                 var AvtaleDetails = new SfAvtaleContactDetail();
                 if (existingContact is not null)
@@ -1044,7 +1061,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
 
                         }
                     }
-                    if (!string.IsNullOrEmpty(LocationId) && !string.IsNullOrEmpty(Accountid))
+                    if (!string.IsNullOrEmpty(LocationId) && !string.IsNullOrEmpty(Accountid) && (account.IsPersonAccount == null || account.IsPersonAccount?.ToLower() == "false"))
                     {
                         LogHelper.Write("  -- Add Associated->Locations Relations : ");
                         var svar3 = EnsureSfAssociatedLocationCompositeAsync(sfToken, Accountid, LocationId, apiurl, ocpkey).GetAwaiter().GetResult();
@@ -1192,6 +1209,28 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
                 // rp.Add(ln)
             }
         }
+        public static void UppdateraByggId(SqlConnection conn, OracleConnection oracleConn, string dep, string speciellAvtale = "")
+        {
+            // 🔹 Hent avtaler fra Oracle
+            var avtaler = GetAvtalerNOfromOracle(oracleConn, dep, speciellAvtale: speciellAvtale).OrderBy(a => a.AvtaleNavn).ToList();
+
+            // For Each rad In avtaler.Where(Function(x) x.AvtaleNavn = "Nesveien 29, Moss Jesu Kristi Kirke")
+            int nr = 0;
+            int tot = avtaler.Count;
+
+            foreach (AvtaleRow rad in avtaler)
+            {
+                nr += 1;
+                Utilities.PostDataToSqlServer(conn, $"UPDATE tbl_sf_avtale SET byggid='{rad.BYGGID}', term='newByggId' WHERE avtaleid='{rad.AVTALEID}' and byggid is null");
+
+                if(nr > 0 && nr % 100 == 0)
+                {
+                    LogHelper.WriteLine($"Updated byggid for {nr}/{tot} avtaler.");
+                }
+            }
+                
+            LogHelper.WriteLine($"Updated byggid for {nr}/{tot} avtaler.");
+        }
         public static void ProcessAvtalerFix(SqlConnection conn, OracleConnection oracleConn, string dep, OAuthConfig CustKeys, string ocpkey, string apiurl, int totalComponents)
         {
 
@@ -1208,7 +1247,7 @@ AND T1.BU_ID = T18.PAR_ROW_ID(+)
             var accounts = LoadAllSfAccounts(conn);
 
             // 🔹 Hent avtaler fra Oracle
-            var avtaler = GetAvtalerNOfromOracle(oracleConn, new List<string>() { dep }).OrderBy(a => a.AvtaleNavn).ToList();
+            var avtaler = GetAvtalerNOfromOracle(oracleConn, dep).OrderBy(a => a.AvtaleNavn).ToList();
 
             foreach (var rad in avtaler)
             {
@@ -2378,7 +2417,7 @@ ORDER BY T16.PROD_CATG_CD";
             var sfContactsByFk = IndexSfContactsByFkRowId(sfContacts);
             var accounts = LoadAllSfAccounts(conn);
 
-            var avtaler = GetAvtalerNOfromOracle(oracleConn, new List<string>() { dep }).OrderBy(a => a.AvtaleNavn).ToList();
+            var avtaler = GetAvtalerNOfromOracle(oracleConn, dep).OrderBy(a => a.AvtaleNavn).ToList();
 
             foreach (var rad in avtaler)
             {

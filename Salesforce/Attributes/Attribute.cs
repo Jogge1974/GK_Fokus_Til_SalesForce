@@ -1,14 +1,17 @@
+using Microsoft.Data.SqlClient;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Oracle.ManagedDataAccess.Client;
+using static MigrateFokusToSF.sfAssets;
 
 namespace MigrateFokusToSF
 {
@@ -38,6 +41,9 @@ namespace MigrateFokusToSF
             public string AttributeDefinitionId { get; set; }
             public string sf_tech_id { get; set; }
             public string errormsg { get; set; }
+            public string refId { get; set; }
+            public int? antal_lika { get; set; }
+            public string row_ids { get; set; }
         }
 
         public class TechInfoResult
@@ -45,6 +51,7 @@ namespace MigrateFokusToSF
             public string row_id { get; set; }
             public string sf_tech_id { get; set; }
             public string error { get; set; }
+            public string refId { get; set; }
         }
         public class SfComponent
         {
@@ -218,7 +225,7 @@ namespace MigrateFokusToSF
         public static List<SfComponent> GetSfSystems(SqlConnection conn, string byggId)
         {
 
-            string sql = @"SELECT s.asset_id, s.asset_sf_id
+            string sql = @"SELECT s.asset_id, s.asset_sf_id, s.name
                         from tbl_sf_Bygg b
                         join (select * from tbl_sf_asset where level=0) s on s.LocationId=b.bygg_sf_id
                         where 
@@ -241,6 +248,7 @@ namespace MigrateFokusToSF
                         {
                             asset_id = DbStr(reader, "asset_id"),
                             asset_sf_id = DbStr(reader, "asset_sf_id"),
+                            name = DbStr(reader, "name")
                         });
                     }
                 }
@@ -260,7 +268,7 @@ namespace MigrateFokusToSF
                         from tbl_sf_avtale a
                         left join tbl_sf_Bygg b on b.bygg_row_id=a.byggId
                         where 
-                        a.CostCenterId__c='" + dep + @"'
+                        a.CostCenterId__c in (" + dep + @")
                         " + speciellAvtale + @"
                         order by a.avtaleid, a.byggId";
 
@@ -310,40 +318,119 @@ namespace MigrateFokusToSF
         }
         public static List<TechInfoRow> GetTechInfoFromOracle(OracleConnection connection, string asset_id)
         {
-
-            string sql = @"SELECT distinct
-    T4.ROW_ID,
-    T4.ASSET_NUM,
-    T4.DESC_TEXT,
-    T4.OWNER_ACCNT_ID,
-    T4.PAR_ASSET_ID,
-    T4.PR_POSTN_ID,
-    T1.UOM_CD,
-    T1.TYPE,
-    T4.TYPE_CD,
-    T4.ROOT_ASSET_ID,
-    T4.QTY,
-    T1.PART_NUM,
-    T1.NAME,
-    T4.PROD_ID,
-    T4.STATUS_CD
-FROM
-    SIEBEL.S_PROD_INT    T1,
-    SIEBEL.S_ADDR_PER   T2,
-    SIEBEL.S_PROD_CFGVER T3,
-    SIEBEL.S_ASSET      T4
-WHERE
-        T4.PER_ADDR_ID = T2.ROW_ID(+)
-    AND T4.PROD_ID = T3.PRODUCT_ID(+)
-    AND T4.PROD_ID = T1.ROW_ID
-    AND (
-            (T1.SUB_TYPE = 'Begge' OR T1.SUB_TYPE = 'Service')
+            //Ny SQL som grupperar dubbletter
+            string sql = @"WITH assets AS
+(
+    SELECT DISTINCT
+        T4.ROW_ID,
+        T4.ASSET_NUM,
+        T4.DESC_TEXT,
+        T4.OWNER_ACCNT_ID,
+        T4.PAR_ASSET_ID,
+        T4.PR_POSTN_ID,
+        T1.UOM_CD,
+        T1.TYPE,
+        T4.TYPE_CD,
+        T4.ROOT_ASSET_ID,
+        T4.QTY,
+        T1.PART_NUM,
+        T1.NAME,
+        T4.PROD_ID,
+        T4.STATUS_CD
+    FROM
+        SIEBEL.S_PROD_INT     T1,
+        SIEBEL.S_ADDR_PER     T2,
+        SIEBEL.S_PROD_CFGVER  T3,
+        SIEBEL.S_ASSET        T4
+    WHERE
+            T4.PER_ADDR_ID = T2.ROW_ID(+)
+        AND T4.PROD_ID = T3.PRODUCT_ID(+)
+        AND T4.PROD_ID = T1.ROW_ID
+        AND (T1.SUB_TYPE = 'Begge' OR T1.SUB_TYPE = 'Service')
         AND T4.PAR_ASSET_ID IS NOT NULL
-        )
-    AND T4.PAR_ASSET_ID = :assetid
+        AND T4.PAR_ASSET_ID = :assetid
+)
+
+SELECT
+    MIN(ROW_ID) ROW_ID,
+    MIN(ASSET_NUM) ASSET_NUM,
+    PAR_ASSET_ID,
+    NAME,
+    ROOT_ASSET_ID,
+    OWNER_ACCNT_ID,
+    PR_POSTN_ID,
+    PART_NUM,
+    PROD_ID,
+    STATUS_CD,
+
+    LISTAGG(DESC_TEXT, ' / ')
+        WITHIN GROUP (ORDER BY ASSET_NUM) AS DESC_TEXT,
+
+    LISTAGG(DISTINCT UOM_CD, ' / ')
+        WITHIN GROUP (ORDER BY UOM_CD) AS UOM_CD,
+
+    LISTAGG(DISTINCT Type, ' / ')
+        WITHIN GROUP (ORDER BY Type) AS TYPE,
+
+    LISTAGG(DISTINCT Type, ' / ')
+        WITHIN GROUP (ORDER BY Type_CD) AS TYPE_CD,
+
+    SUM(QTY) AS QTY,
+
+    LISTAGG(DISTINCT ROW_ID, ', ')
+        WITHIN GROUP (ORDER BY ROW_ID) AS ROW_IDs,
+
+    COUNT(*) AS ANTAL
+
+FROM assets
+
+GROUP BY
+    PAR_ASSET_ID,
+    ROOT_ASSET_ID,
+    NAME,
+    OWNER_ACCNT_ID,
+    PR_POSTN_ID,
+    PART_NUM,
+    PROD_ID,
+    STATUS_CD
+    
 ORDER BY
-    T4.PAR_ASSET_ID,
-    T4.ASSET_NUM";
+    PAR_ASSET_ID,
+    NAME";
+
+//            string sql = @"SELECT distinct
+//    T4.ROW_ID,
+//    T4.ASSET_NUM,
+//    T4.DESC_TEXT,
+//    T4.OWNER_ACCNT_ID,
+//    T4.PAR_ASSET_ID,
+//    T4.PR_POSTN_ID,
+//    T1.UOM_CD,
+//    T1.TYPE,
+//    T4.TYPE_CD,
+//    T4.ROOT_ASSET_ID,
+//    T4.QTY,
+//    T1.PART_NUM,
+//    T1.NAME,
+//    T4.PROD_ID,
+//    T4.STATUS_CD
+//FROM
+//    SIEBEL.S_PROD_INT    T1,
+//    SIEBEL.S_ADDR_PER   T2,
+//    SIEBEL.S_PROD_CFGVER T3,
+//    SIEBEL.S_ASSET      T4
+//WHERE
+//        T4.PER_ADDR_ID = T2.ROW_ID(+)
+//    AND T4.PROD_ID = T3.PRODUCT_ID(+)
+//    AND T4.PROD_ID = T1.ROW_ID
+//    AND (
+//            (T1.SUB_TYPE = 'Begge' OR T1.SUB_TYPE = 'Service')
+//        AND T4.PAR_ASSET_ID IS NOT NULL
+//        )
+//    AND T4.PAR_ASSET_ID = :assetid
+//ORDER BY
+//    T4.PAR_ASSET_ID,
+//    T4.ASSET_NUM";
 
             var result = new List<TechInfoRow>();
 
@@ -356,6 +443,82 @@ ORDER BY
                 p.ParameterName = "assetid";
                 p.Value = asset_id;
                 cmd.Parameters.Add(p);
+
+                using (var reader = cmd.ExecuteReader())
+                {
+
+                    while (reader.Read())
+
+                        result.Add(new TechInfoRow()
+                        {
+                            row_id = DbStr(reader, "ROW_ID"),
+                            asset_num = DbStr(reader, "ASSET_NUM"),
+                            desc = DbStr(reader, "DESC_TEXT"),
+                            owner_accnt_id = DbStr(reader, "OWNER_ACCNT_ID"),
+                            parent_id = DbStr(reader, "PAR_ASSET_ID"),
+                            pr_postn_id = DbStr(reader, "PR_POSTN_ID"),
+                            uom_cd = DbStr(reader, "UOM_CD"),
+                            typen = DbStr(reader, "TYPE"),
+                            type_cd = DbStr(reader, "TYPE_CD"),
+                            root_asset_id = DbStr(reader, "ROOT_ASSET_ID"),
+                            qty = DbObj(reader, "QTY"),
+                            part_num_ = DbStr(reader, "PART_NUM"),
+                            name = DbStr(reader, "NAME"),
+                            prodid = DbStr(reader, "PROD_ID"),
+                            status_cd = DbStr(reader, "STATUS_CD"),
+                            antal_lika = reader["ANTAL"] == DBNull.Value ? null : Convert.ToInt32(reader["ANTAL"]),
+                            row_ids = DbStr(reader, "ROW_IDs")
+                        });
+
+                }
+            }
+
+            return result;
+
+        }
+        public static List<TechInfoRow> GetTechInfoFromOracle2(OracleConnection connection, string row_ids)
+        {
+
+            string sql = @"SELECT distinct
+                        T4.ROW_ID,
+                        T4.ASSET_NUM,
+                        T4.DESC_TEXT,
+                        T4.OWNER_ACCNT_ID,
+                        T4.PAR_ASSET_ID,
+                        T4.PR_POSTN_ID,
+                        T1.UOM_CD,
+                        T1.TYPE,
+                        T4.TYPE_CD,
+                        T4.ROOT_ASSET_ID,
+                        T4.QTY,
+                        T1.PART_NUM,
+                        T1.NAME,
+                        T4.PROD_ID,
+                        T4.STATUS_CD
+                    FROM
+                        SIEBEL.S_PROD_INT    T1,
+                        SIEBEL.S_ADDR_PER   T2,
+                        SIEBEL.S_PROD_CFGVER T3,
+                        SIEBEL.S_ASSET      T4
+                    WHERE
+                            T4.PER_ADDR_ID = T2.ROW_ID(+)
+                        AND T4.PROD_ID = T3.PRODUCT_ID(+)
+                        AND T4.PROD_ID = T1.ROW_ID
+                        AND (
+                                (T1.SUB_TYPE = 'Begge' OR T1.SUB_TYPE = 'Service')
+                            AND T4.PAR_ASSET_ID IS NOT NULL
+                            )
+                        AND T4.ROW_ID in (" + row_ids + @")
+                    ORDER BY
+                        T4.PAR_ASSET_ID,
+                        T4.ASSET_NUM";
+
+            var result = new List<TechInfoRow>();
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                cmd.BindByName = true;
 
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -394,19 +557,31 @@ ORDER BY
             // 1️⃣ Sjekk lokal cache
             using (var cmd = conn.CreateCommand())
             {
-
-                cmd.CommandText = @"SELECT sf_id
-FROM tbl_Sf_AttributeDefinition
-WHERE name = @name";
-
-                cmd.Parameters.AddWithValue("@name", row.name);
+                cmd.CommandText = $"SELECT sf_id, datatype FROM tbl_Sf_AttributeDefinition WHERE name = '{row.name}'";
 
                 using (var reader = cmd.ExecuteReader())
                 {
-
                     if (reader.Read())
                     {
-                        return ReferenceEquals(reader["sf_id"], DBNull.Value) ? null : reader["sf_id"].ToString();
+                        string datatype = DbStr(reader, "datatype");
+
+                        if(datatype == "Number" && row.name.ToLower().Contains("kuldemed") && !string.IsNullOrEmpty(row.desc) && !int.TryParse(row.desc, out _))
+                        {
+                            return null;
+                        }
+                        else if (datatype == "Number" && row.name.ToLower().Contains("total tilluftsmengde") && !string.IsNullOrEmpty(row.desc) && !int.TryParse(row.desc, out _))
+                        {
+                            return null;
+                        }
+                        else if (datatype == "Number" && row.name.ToLower().Contains("total avtrekksmengde") && !string.IsNullOrEmpty(row.desc) && !int.TryParse(row.desc, out _))
+                        {
+                            return null;
+                        }
+                        else if (datatype == "Number" && row.name.ToLower().Contains("avtrekk innregulert") && !string.IsNullOrEmpty(row.desc) && !int.TryParse(row.desc, out _))
+                        {
+                            return null;
+                        }
+                        return ReferenceEquals(reader["sf_id"], DBNull.Value) ? "" : reader["sf_id"].ToString();
                     }
 
                 }
@@ -438,13 +613,13 @@ WHERE name = @name";
             foreach (var row in rows)
             {
 
-                string refId = $"r{i}";
-                refMap[refId] = row.row_id;
+                row.refId = $"r{i}";
+                refMap[row.refId] = row.row_id;
 
                 requests.Add(new
                 {
                     @method = "POST",
-                    referenceId = refId,
+                    referenceId = row.refId,
                     url = "/services/data/v62.0/sobjects/AssetAttribute",
                     body = new
                     {
@@ -483,11 +658,11 @@ WHERE name = @name";
                     client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpkey);
                     client.DefaultRequestHeaders.Add("Authorization", sf_token);
 
-                    var response = client.PostAsync($"{baseUrl}/composite", new StringContent(payload, Encoding.UTF8, "application/json")).GetAwaiter().GetResult();
+                     var response = client.PostAsync($"{baseUrl}/composite", new StringContent(payload, Encoding.UTF8, "application/json")).GetAwaiter().GetResult();
 
                     string responseText = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
 
-                    var parsed = sfAssets.ParseCompositeResponse(responseText);
+                    List<CompositeSubResponse> parsed = sfAssets.ParseCompositeResponse(responseText);
 
                     // -----------------------------
                     // Normalize response
@@ -509,18 +684,78 @@ WHERE name = @name";
                             {
                                 row_id = rowId,
                                 sf_tech_id = GetBodyId((JObject)resp.body),
-                                error = null
+                                error = null,
+                                refId = resp.referenceId
                             });
                         }
+                        else if (resp.httpStatusCode == 400 && resp.body[0]?["errorCode"]?.ToString() == "DUPLICATE_VALUE")
+                        {
+                            var currentRow = rows.FirstOrDefault(r => r.refId == resp.referenceId);
+                            string soql = $"SELECT Id FROM AssetAttribute WHERE AttributeDefinitionId='{currentRow.AttributeDefinitionId}' and assetId='{currentRow.sf_parent_assetid}' limit 1";
+                            var sf_id = Utilities.GetDataFromSalesforce(soql, sf_token, ocpkey, apiurl);
 
+                            if(sf_id.Count == 1)
+                            {
+                                results.Add(new TechInfoResult()
+                                {
+                                    row_id = rowId,
+                                    sf_tech_id = sf_id[0]?["Id"]?.ToString(),
+                                    error = null,
+                                    refId = resp.referenceId
+
+                                });
+                            }
+                            else
+                            {
+                                results.Add(new TechInfoResult()
+                                {
+                                    row_id = rowId,
+                                    sf_tech_id = "",
+                                    error = GetBodyError(resp.body),
+                                    refId = resp.referenceId
+
+                                });
+                            }
+                        }
+                        else if (resp.httpStatusCode == 400 && resp.body[0]?["errorCode"]?.ToString() == "INSUFFICIENT_ACCESS_OR_READONLY")
+                        {
+                            var currentRow = rows.FirstOrDefault(r => r.refId == resp.referenceId);
+                            string soql = $"SELECT Id FROM AssetAttribute WHERE AttributeDefinitionId='{currentRow.AttributeDefinitionId}' and assetId='{currentRow.sf_parent_assetid}' limit 1";
+                            var sf_id = Utilities.GetDataFromSalesforce(soql, sf_token, ocpkey, apiurl);
+
+                            if (sf_id.Count == 1)
+                            {
+                                results.Add(new TechInfoResult()
+                                {
+                                    row_id = rowId,
+                                    sf_tech_id = sf_id[0]?["Id"]?.ToString(),
+                                    error = null,
+                                    refId = resp.referenceId
+
+                                });
+                            }
+                            else
+                            {
+                                results.Add(new TechInfoResult()
+                                {
+                                    row_id = rowId,
+                                    sf_tech_id = "",
+                                    error = GetBodyError(resp.body),
+                                    refId = resp.referenceId
+
+                                });
+                            }
+                        }
                         else
                         {
 
                             results.Add(new TechInfoResult()
                             {
                                 row_id = rowId,
-                                sf_tech_id = null,
-                                error = GetBodyError(resp.body)
+                                sf_tech_id = "",
+                                error = GetBodyError(resp.body),
+                                refId = resp.referenceId
+
                             });
 
                         }
@@ -750,22 +985,122 @@ WHERE name = @name";
         }
         public static void SaveTechInfoAsset(SqlConnection conn, TechInfoRow row, string sfTechId, string sfParentAssetId, string errorMsg)
         {
+            string sql = @"
+                            MERGE tbl_Sf_Techinfo AS tgt
+                            USING (
+                                SELECT
+                                    @row_id AS row_id,
+                                    @parent_id AS parent_id,
+                                    @typen AS typen,
+                                    @type_cd AS type_cd,
+                                    @qty AS qty,
+                                    @part_num_ AS part_num_,
+                                    @desc AS [desc],
+                                    @name AS name,
+                                    @prodid AS prodid,
+                                    @sf_tech_id AS sf_tech_id,
+                                    @sf_parent_assetid AS sf_parent_assetid,
+                                    @errormsg AS errormsg,
+                                    @updatedt AS updatedt,
+                                    @antal_lika AS antal_lika,
+                                    @row_ids AS row_ids
 
-            string sql = @"MERGE tbl_Sf_Techinfo AS tgt
-USING (SELECT @row_id AS row_id, @parent_id AS parent_id, @typen AS typen, @type_cd AS type_cd, @qty AS qty, @part_num_ AS part_num_, @desc AS [desc], @name AS name, @prodid AS prodid,
- @sf_tech_id AS sf_tech_id, @sf_parent_assetid AS sf_parent_assetid, @errormsg AS errormsg, @updatedt AS updatedt) AS src
-ON tgt.row_id = src.row_id
-WHEN MATCHED THEN UPDATE SET
- parent_id = src.parent_id, typen = src.typen, type_cd = src.type_cd, qty = src.qty, part_num_ = src.part_num_, [desc] = src.[desc], name = src.name, prodid = src.prodid,
- sf_tech_id = src.sf_tech_id, sf_parent_assetid = src.sf_parent_assetid, errormsg = src.errormsg, updatedt = src.updatedt
-WHEN NOT MATCHED THEN INSERT
-(row_id, parent_id, typen, type_cd, qty, part_num_, [desc], name, prodid,
- sf_tech_id, sf_parent_assetid, errormsg, updatedt)
-VALUES
-(src.row_id, src.parent_id, src.typen, src.type_cd, src.qty, src.part_num_, src.[desc], src.name, src.prodid,
- src.sf_tech_id, src.sf_parent_assetid, src.errormsg, src.updatedt);";
+                            ) AS src
 
-            MaintPlanType.InvokeDbNonQuery(conn, sql, new Dictionary<string, object>() { { "row_id", row.row_id }, { "parent_id", row.parent_id }, { "typen", row.typen }, { "type_cd", row.type_cd }, { "qty", row.qty }, { "part_num_", row.part_num_ }, { "desc", row.desc }, { "name", row.name }, { "prodid", row.prodid }, { "sf_tech_id", sfTechId }, { "sf_parent_assetid", sfParentAssetId }, { "errormsg", errorMsg }, { "updatedt", DateTime.Now } });
+                            ON  tgt.row_id = src.row_id
+                            AND tgt.sf_tech_id = src.sf_tech_id
+
+                            WHEN MATCHED THEN
+                                UPDATE SET
+                                    parent_id = src.parent_id,
+                                    typen = src.typen,
+                                    type_cd = src.type_cd,
+                                    qty = src.qty,
+                                    part_num_ = src.part_num_,
+                                    [desc] = src.[desc],
+                                    name = src.name,
+                                    prodid = src.prodid,
+                                    sf_parent_assetid = src.sf_parent_assetid,
+                                    errormsg = src.errormsg,
+                                    updatedt = src.updatedt,
+                                    antal_lika = src.antal_lika,
+                                    row_ids = src.row_ids
+
+                            WHEN NOT MATCHED THEN
+                                INSERT (
+                                    row_id,
+                                    parent_id,
+                                    typen,
+                                    type_cd,
+                                    qty,
+                                    part_num_,
+                                    [desc],
+                                    name,
+                                    prodid,
+                                    sf_tech_id,
+                                    sf_parent_assetid,
+                                    errormsg,
+                                    updatedt,
+                                    antal_lika,
+                                    row_ids
+                                )
+                                VALUES (
+                                    src.row_id,
+                                    src.parent_id,
+                                    src.typen,
+                                    src.type_cd,
+                                    src.qty,
+                                    src.part_num_,
+                                    src.[desc],
+                                    src.name,
+                                    src.prodid,
+                                    src.sf_tech_id,
+                                    src.sf_parent_assetid,
+                                    src.errormsg,
+                                    src.updatedt,
+                                    src.antal_lika,
+                                    src.row_ids
+                                );";
+
+            MaintPlanType.InvokeDbNonQuery(
+                                            conn,
+                                            sql,
+                                            new Dictionary<string, object>()
+                                            {
+                                                { "row_id", row.row_id },
+                                                { "parent_id", row.parent_id },
+                                                { "typen", row.typen },
+                                                { "type_cd", row.type_cd },
+                                                { "qty", row.qty },
+                                                { "part_num_", row.part_num_ },
+                                                { "desc", row.desc },
+                                                { "name", row.name },
+                                                { "prodid", row.prodid },
+                                                { "sf_tech_id", sfTechId },
+                                                { "sf_parent_assetid", sfParentAssetId },
+                                                { "errormsg", errorMsg },
+                                                { "updatedt", DateTime.Now },
+                                                { "antal_lika", row.antal_lika },
+                                                { "row_ids", row.row_ids }
+                                            }
+            );
+
+
+            //            string sql = @"MERGE tbl_Sf_Techinfo AS tgt
+            //USING (SELECT @row_id AS row_id, @parent_id AS parent_id, @typen AS typen, @type_cd AS type_cd, @qty AS qty, @part_num_ AS part_num_, @desc AS [desc], @name AS name, @prodid AS prodid,
+            // @sf_tech_id AS sf_tech_id, @sf_parent_assetid AS sf_parent_assetid, @errormsg AS errormsg, @updatedt AS updatedt) AS src
+            //ON tgt.row_id = src.row_id
+            //WHEN MATCHED THEN UPDATE SET
+            // parent_id = src.parent_id, typen = src.typen, type_cd = src.type_cd, qty = src.qty, part_num_ = src.part_num_, [desc] = src.[desc], name = src.name, prodid = src.prodid,
+            // sf_tech_id = src.sf_tech_id, sf_parent_assetid = src.sf_parent_assetid, errormsg = src.errormsg, updatedt = src.updatedt
+            //WHEN NOT MATCHED THEN INSERT
+            //(row_id, parent_id, typen, type_cd, qty, part_num_, [desc], name, prodid,
+            // sf_tech_id, sf_parent_assetid, errormsg, updatedt)
+            //VALUES
+            //(src.row_id, src.parent_id, src.typen, src.type_cd, src.qty, src.part_num_, src.[desc], src.name, src.prodid,
+            // src.sf_tech_id, src.sf_parent_assetid, src.errormsg, src.updatedt);";
+
+            //            MaintPlanType.InvokeDbNonQuery(conn, sql, new Dictionary<string, object>() { { "row_id", row.row_id }, { "parent_id", row.parent_id }, { "typen", row.typen }, { "type_cd", row.type_cd }, { "qty", row.qty }, { "part_num_", row.part_num_ }, { "desc", row.desc }, { "name", row.name }, { "prodid", row.prodid }, { "sf_tech_id", sfTechId }, { "sf_parent_assetid", sfParentAssetId }, { "errormsg", errorMsg }, { "updatedt", DateTime.Now } });
 
         }
         public static void  ProcessSfComponentsTechInfo(SqlConnection conn, OracleConnection oracleConn, string sf_token, string ocpkey, string apiurl, string dep, string speciellAvtale)
@@ -773,7 +1108,7 @@ VALUES
 
             var startTime = DateTime.Now;
 
-            var components = GetSfComponents(conn, dep, speciellAvtale);
+            //var components = GetSfComponents(conn, dep, speciellAvtale);
 
             sf_token = MigrateAccount.GetSalesforceTokenProd();
 
@@ -786,36 +1121,38 @@ VALUES
 
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo";
+                cmd.CommandText = "SELECT distinct row_id, sf_tech_id FROM tbl_sf_techinfo WHERE errormsg is not null and errormsg != ''";
                 //cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo where sf_parent_assetid='02iba000004jUpFAAU'";   //
 
                 using (var r = cmd.ExecuteReader())
                 {
                     while (r.Read())
-                        existing[r["row_id"].ToString()] = ReferenceEquals(r["sf_tech_id"], DBNull.Value) ? null : r["sf_tech_id"].ToString();
+                    {
+                        existing[r["row_id"].ToString()] = string.IsNullOrEmpty(r["sf_tech_id"]?.ToString()) ? "" : r["sf_tech_id"].ToString();
+                    }
                 }
             }
 
-            ////Hämta alla bygg för Koststeded
-            //var byggList = GetBygg(conn, dep, speciellAvtale);
-            //int byggCounter = 0;
+            //Hämta alla bygg för Koststeded
+            var byggList = GetBygg(conn, dep, speciellAvtale);
+            int byggCounter = 0;
 
-            //foreach (var bygg in byggList)
-            //{
-            //    byggCounter++;
-            //    LogHelper.WriteLine($"{byggCounter} / {byggList.Count}. Bygg: {bygg.byggId} | Avtal: {bygg.avtaleId}");
+            foreach (var bygg in byggList)
+            {
+                byggCounter++;
+                LogHelper.WriteLine($"{byggCounter} / {byggList.Count}. Bygg: {bygg.byggId} | Avtal: {bygg.avtaleId}");
 
-            //    //Hämta alla system för bygget
-            //    var systemIBygg = GetSfSystems(conn, bygg.byggId);
-            //    var systemCounter = 0;
+                //Hämta alla system för bygget
+                var systemIBygg = GetSfSystems(conn, bygg.byggId);
+                var systemCounter = 0;
 
-            //    foreach (var system in systemIBygg)
-            //    {
-            //        systemCounter++;
-            //        LogHelper.WriteLine($"  {systemCounter} / {systemIBygg.Count}. System: {system.asset_id} | SFID: {system.asset_sf_id}");
+                foreach (var system in systemIBygg)
+                {
+                    systemCounter++;
+                    LogHelper.WriteLine($"    {systemCounter} / {systemIBygg.Count}. System: {system.name}. Bygg: {byggCounter} / {byggList.Count}");
 
-            //        //Hämta alla komponenter för systemet
-            //        var components = GetSfComponentsNy(conn, system.asset_sf_id);
+                    //Hämta alla komponenter för systemet
+                    var components = GetSfComponentsNy(conn, system.asset_sf_id);
 
                     int totalComponents = components.Count;
                     int componentIndex = 0;
@@ -824,14 +1161,7 @@ VALUES
                     {
                         componentIndex += 1;
 
-                        var elapsed = DateTime.Now - startTime;
-                        string elapsedText = elapsed.ToString(@"hh\:mm\:ss");
-
-                        LogHelper.WriteLine($"Avtal: {component.avtaleId}. Bygg: {component.byggId}. Processing Component {componentIndex}/{totalComponents} | Elapsed: {elapsedText}");
-
-                        // LogHelper.WriteLine(
-                        // $"Processing Component {componentIndex}/{totalComponents} | Elapsed: {elapsedText}"
-                        // )
+                        LogHelper.WriteLine($"           Processing Component {componentIndex}/{totalComponents}. Component: {component.name}");
 
                         // -----------------------------
                         // Oracle: hent TechInfo
@@ -850,14 +1180,9 @@ VALUES
 
                         foreach (var row in techRows)
                         {
-
-                            //if (string.IsNullOrWhiteSpace(row.desc) || row.desc.Trim().ToLower() == "blank")
-                            //{
-                            //    //continue;
-                            //}
-
-                            if (existing.ContainsKey(row.row_id) && !string.IsNullOrWhiteSpace(existing[row.row_id]))
+                            if (existing.ContainsKey(row.row_id) && !string.IsNullOrEmpty(existing[row.row_id]))
                             {
+                                var existingSfId = existing[row.row_id];
                                 continue;
                             }
 
@@ -866,6 +1191,53 @@ VALUES
 
                             // AttributeDefinition
                             row.AttributeDefinitionId = EnsureAttributeDefinition(row, sf_token, conn);
+
+                            if(row.AttributeDefinitionId == null && row.name.ToLower().Contains("kuldemed"))
+                            {
+                                //Skapa två rader:
+                                //1. Kuldemedium_type med ID='0tjSh00000003adIAA'
+                                //2. Kuldemedie, mengde med ID='0tjSh00000002xwIAA'
+                                toProcess.Add(new TechInfoRow()
+                                {
+                                    row_id = row.row_id,
+                                    asset_num = row.asset_num,
+                                    desc = row.name,
+                                    owner_accnt_id = row.owner_accnt_id,
+                                    parent_id = row.parent_id,
+                                    pr_postn_id = row.pr_postn_id,
+                                    uom_cd = row.uom_cd,
+                                    typen = row.typen,
+                                    type_cd = row.type_cd,
+                                    root_asset_id = row.root_asset_id,
+                                    qty = row.qty,
+                                    part_num_ = row.part_num_,
+                                    name = "Kuldemedium_type",
+                                    prodid = row.prodid,
+                                    status_cd = row.status_cd,
+                                    sf_parent_assetid = component.asset_sf_id,
+                                    AttributeDefinitionId = "0tjSh00000003adIAA",
+                                    antal_lika = 1,
+                                    row_ids = row.row_id
+                                });
+
+                                row.AttributeDefinitionId = "0tjSh00000002xwIAA";
+                                row.name = "Kuldemedie_mengde";
+                            }
+                            else if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("total tilluftsmengde"))
+                            {
+                                row.AttributeDefinitionId = "0tjSh00000004wTIAQ";
+                                row.name = "Total tilluftsmengde tekst";
+                            }
+                            else if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("total avtrekksmengde"))
+                            {
+                                row.AttributeDefinitionId = "0tjSh00000004urIAA";
+                                row.name = "Total avtrekksmengde tekst";
+                            }
+                            else if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("avtrekk innregulert"))
+                            {
+                                row.AttributeDefinitionId = "0tjSh00000004tFIAQ";
+                                row.name = "Avtrekk innregulert tekst";
+                            }
 
                             if (!string.IsNullOrWhiteSpace(component.asset_sf_id))
                             {
@@ -877,7 +1249,7 @@ VALUES
                         // -----------------------------
                         // Token refresh
                         // -----------------------------
-                        if ((DateTime.UtcNow - tokenStart).TotalSeconds >= 3590d)
+                        if ((DateTime.UtcNow - tokenStart).TotalSeconds >= 600)
                         {
                             sf_token = MigrateAccount.GetSalesforceTokenProd();
                             tokenStart = DateTime.UtcNow;
@@ -903,7 +1275,7 @@ VALUES
                         foreach (var res in results)
                         {
 
-                            var row = toProcess.FirstOrDefault(x => (x.row_id ?? "") == (res.row_id ?? ""));
+                            var row = toProcess.FirstOrDefault(x => (x.row_id ?? "") == (res.row_id ?? "") && x.refId == res.refId);
 
                             if (row is null)
                                 continue;
@@ -912,15 +1284,15 @@ VALUES
 
                         }
 
-                        LogHelper.WriteLine($" → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s");
+                        //LogHelper.WriteLine($" → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s");
                         // LogHelper.WriteLine(
                         // $"  → Component {component.asset_id}: {toProcess.Count} TechInfo processed in {Math.Round(bulkElapsed.TotalSeconds, 1)}s"
                         // )
 
                     }
 
-            //    }
-            //}
+                }
+            }
             // -----------------------------
             // Ferdig
             // -----------------------------
@@ -928,9 +1300,220 @@ VALUES
 
             LogHelper.WriteLine($"");
             LogHelper.WriteLine($"✅ ProcessSfComponentsTechInfo completed");
-            LogHelper.WriteLine($"   Components processed : {totalComponents}");
-            LogHelper.WriteLine($"   Total elapsed time   : {totalElapsed:hh\\:mm\\:ss}");
+            //LogHelper.WriteLine($"   Components processed : {totalComponents}");
+            //LogHelper.WriteLine($"   Total elapsed time   : {totalElapsed:hh\\:mm\\:ss}");
 
+        }
+
+        public static void ProcessSfComponentsTechInfoMedSqlUrval(SqlConnection conn, OracleConnection oracleConn, string sf_token, string ocpkey, string apiurl)
+        {
+
+            var startTime = DateTime.Now;
+
+            //var components = GetSfComponents(conn, dep, speciellAvtale);
+
+            sf_token = MigrateAccount.GetSalesforceTokenProd();
+
+            var tokenStart = DateTime.UtcNow;
+
+            // -----------------------------
+            // Cache eksisterende techinfo
+            // -----------------------------
+            var existing = new Dictionary<string, string>();
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT distinct row_id, sf_tech_id FROM tbl_sf_techinfo";
+                //cmd.CommandText = "SELECT row_id, sf_tech_id FROM tbl_sf_techinfo where sf_parent_assetid='02iba000004jUpFAAU'";   //
+
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        existing[r["row_id"].ToString()] = string.IsNullOrEmpty(r["sf_tech_id"]?.ToString()) ? "" : r["sf_tech_id"].ToString();
+                    }
+                }
+            }
+
+            string sql = @"
+select t.*
+from tbl_sf_techinfo t
+join tbl_sf_asset a2 on t.parent_id=a2.asset_id
+join tbl_sf_asset a1 on a2.ParentID=a1.asset_sf_id
+join tbl_sf_bygg b on a1.LocationId = b.bygg_sf_id
+join tbl_sf_avtale a on b.bygg_row_id = a.byggId
+where t.errormsg is not null and t.errormsg != ''
+and t.errormsg like 'INVALID_API_INPUT%'
+and a.CostCenterId__c in ('20105','20106','20107','20109','20110','20111','20099','20102','20086','20090','20096')
+and (
+    t.name like 'Regulator'
+    or t.name like 'Trykkfald væske'
+    or t.name like 'Total statisk tryk'
+    or t.name like 'Frekvensomformer udsugning'
+    or t.name like 'Frekvensomformer indblæsning'
+)
+order by t.name";
+
+            var techrowids = Utilities.GetDataFromSqlServer(conn, sql);
+            //var rowIds = techrowids.Select(x => x["row_id"]?.ToString()).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+            //string rowIdString = string.Join(",", rowIds.Select(x => $"'{x}'"));
+
+            int counter = 0;
+            var toProcess = new List<TechInfoRow>();
+
+            foreach (JObject techrow in techrowids)
+            {
+                counter++;
+                var techRows = GetTechInfoFromOracle2(oracleConn, $"'{techrow["row_id"]?.ToString()}'");
+
+                if (techRows is null || techRows.Count == 0)
+                {
+                    continue;
+                }
+
+                foreach (var row in techRows)
+                {
+                    if (existing.ContainsKey(row.row_id) && !string.IsNullOrEmpty(existing[row.row_id]))
+                    {
+                        var existingSfId = existing[row.row_id];
+                        continue;
+                    }
+
+                    row.name = CleanName(row.name);
+
+                    // sett parent asset
+                    row.sf_parent_assetid = techrow["sf_parent_assetid"]?.ToString();
+
+                    // AttributeDefinition
+                    row.AttributeDefinitionId = EnsureAttributeDefinition(row, sf_token, conn);
+
+                    if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("kuldemed"))
+                    {
+                        //Skapa två rader:
+                        //1. Kuldemedium_type med ID='0tjSh00000003adIAA'
+                        //2. Kuldemedie, mengde med ID='0tjSh00000002xwIAA'
+                        toProcess.Add(new TechInfoRow()
+                        {
+                            row_id = row.row_id,
+                            asset_num = row.asset_num,
+                            desc = row.name,
+                            owner_accnt_id = row.owner_accnt_id,
+                            parent_id = row.parent_id,
+                            pr_postn_id = row.pr_postn_id,
+                            uom_cd = row.uom_cd,
+                            typen = row.typen,
+                            type_cd = row.type_cd,
+                            root_asset_id = row.root_asset_id,
+                            qty = row.qty,
+                            part_num_ = row.part_num_,
+                            name = "Kuldemedium_type",
+                            prodid = row.prodid,
+                            status_cd = row.status_cd,
+                            sf_parent_assetid = row.sf_parent_assetid,
+                            AttributeDefinitionId = "0tjSh00000003adIAA"
+                        });
+
+                        row.AttributeDefinitionId = "0tjSh00000002xwIAA";
+                        row.name = "Kuldemedie_mengde";
+                    }
+                    else if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("total tilluftsmengde"))
+                    {
+                        row.AttributeDefinitionId = "0tjSh00000004wTIAQ";
+                        row.name = "Total tilluftsmengde tekst";
+                    }
+                    else if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("total avtrekksmengde"))
+                    {
+                        row.AttributeDefinitionId = "0tjSh00000004urIAA";
+                        row.name = "Total avtrekksmengde tekst";
+                    }
+                    else if (row.AttributeDefinitionId == null && row.name.ToLower().Contains("avtrekk innregulert"))
+                    {
+                        row.AttributeDefinitionId = "0tjSh00000004tFIAQ";
+                        row.name = "Avtrekk innregulert tekst";
+                    }
+
+
+                    if (!string.IsNullOrWhiteSpace(row.sf_parent_assetid))
+                    {
+                        toProcess.Add(row);
+                    }
+
+                }
+
+                // -----------------------------
+                // Token refresh
+                // -----------------------------
+                if ((DateTime.UtcNow - tokenStart).TotalSeconds >= 600)
+                {
+                    sf_token = MigrateAccount.GetSalesforceTokenProd();
+                    tokenStart = DateTime.UtcNow;
+                }
+            
+                if (toProcess.Count > 0 && (toProcess.Count == 20 || counter == techrowids.Count))
+                {
+                    var results = UpsertAssetAttributesBulk(toProcess, sf_token, apiurl, ocpkey);
+                    foreach (var res in results)
+                    {
+                        var row = toProcess.FirstOrDefault(x => (x.row_id ?? "") == (res.row_id ?? "") && x.refId == res.refId);
+                        if (row is null)
+                            continue;
+                        SaveTechInfoAsset(conn, row, res.sf_tech_id, row.sf_parent_assetid, res.error);
+                    }
+                    toProcess.Clear();
+                }
+
+                if (counter % 10 == 0)
+                    LogHelper.WriteLine($"{counter} / {techrowids.Count} processat.");
+            }
+
+
+            // -----------------------------
+            // Ferdig
+            // -----------------------------
+            var totalElapsed = DateTime.Now - startTime;
+
+            LogHelper.WriteLine($"{counter} / {techrowids.Count} processat.");
+            LogHelper.WriteLine($"");
+            LogHelper.WriteLine($"✅ ProcessSfComponentsTechInfo2 completed");
+            //LogHelper.WriteLine($"   Components processed : {totalComponents}");
+            //LogHelper.WriteLine($"   Total elapsed time   : {totalElapsed:hh\\:mm\\:ss}");
+
+        }
+
+        private static string CleanName(string name)
+        {
+            if(name == "Væskemængde l/s")
+                return "Væskemengde l/s";
+            if(name == "Trykfald rent")
+                return "Trykkfall rent";
+            if (name == "Motor påstemplet 1")
+                return "Motor stemplet 1";
+            if (name == "Luftmængde")
+                return "Luftmengde";
+            if (name == "Totalt statisk tryk")
+                return "Totalt statisk trykk";
+            if (name == "Kondensator, luftkølet; fabrikat/type")
+                return "Kondensator, luftkjølt; fabrikat/type";
+            if (name == "Frekvensomformer udsugning")
+                return "Frekvensomformer";
+            if (name == "Frekvensomformer indblæsning")
+                return "Frekvensomformer";
+            if (name == "Regulator")
+                return "Regulator_";
+            if (name == "Trykkfald væske")
+                return "Trykkfall væske";
+            if (name == "")
+                return "";
+            if (name == "")
+                return "";
+            if (name == "")
+                return "";
+            if (name == "")
+                return "";
+            if (name == "")
+                return "";
+
+            return name;
         }
     }
 }

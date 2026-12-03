@@ -30,8 +30,8 @@ namespace MigrateFokusToSF
             const string soql = @"SELECT Id, ExternalID__c, LocationType,
 Address__CountryCode__s, Address__PostalCode__s, Address__City__s,
 Address__Street__s, Address__Latitude__s, Address__Longitude__s, AccountId
-FROM Location";
-//WHERE Address__Street__s='Evangerveien 4'";
+FROM Location 
+WHERE locationType != 'ConsignmentStock'";
 
             string requestUrl = $"{apiUrl.TrimEnd('/')}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
             int fetched = 0;
@@ -64,9 +64,16 @@ FROM Location";
                         {
                             switch (UpsertLocation(conn, location))
                             {
-                                case 1: inserted++; break;
-                                case 2: updated++; break;
-                                default: unchanged++; break;
+                                case 1: 
+                                    inserted++;
+                                    LogHelper.WriteLine($"Nytt bygg till tbl_sf_bygg: {location.Id} {location.StreetName}, {location.PostalCode} {location.City}");
+                                    break;
+                                case 2: 
+                                    updated++; 
+                                    break;
+                                default: 
+                                    unchanged++; 
+                                    break;
                             }
                         }
                         catch (Exception ex)
@@ -87,67 +94,141 @@ FROM Location";
             return inserted + updated;
         }
 
-        // Returnerar 0=oförändrad, 1=insert, 2=update.
+        public static void Run2(SqlConnection conn, string sfToken, string apiUrl, string ocpKey)
+        {
+            string soql = "";
+            var adresser = Utilities.GetDataFromSqlServer(conn, "select * from tbl_sf_bygg where bygg_sf_id is null");
+
+            foreach(JObject adress in adresser)
+            {
+                soql = @$"SELECT Id, ExternalID__c, LocationType, Address__CountryCode__s, Address__PostalCode__s, Address__City__s,
+                        Address__Street__s, Address__Latitude__s, Address__Longitude__s, AccountId
+                        FROM Location
+                        WHERE Address__Street__s = '{adress["StreetName"]}' and Address__City__s = '{adress["City"]}'";
+
+                string requestUrl = $"{apiUrl.TrimEnd('/')}/salesforce/v1/query?q={Uri.EscapeDataString(soql)}";
+
+                using (var client = new HttpClient())
+                {
+                    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sfToken);
+                    client.DefaultRequestHeaders.Add("Ocp-apim-subscription-key", ocpKey);
+
+                    var response = client.GetAsync(requestUrl).GetAwaiter().GetResult();
+                    string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    if (!response.IsSuccessStatusCode)
+                        throw new InvalidOperationException($"Salesforce Location-query feilet (HTTP {(int)response.StatusCode}): {json}");
+
+                    var root = JObject.Parse(json);
+
+                    if (root["records"].Count() == 1)
+                    {
+                        var location = MapLocation(root["records"][0]);
+                        try
+                        {
+                            int ret = UpsertLocation2(conn, location);
+                            if(ret > 0)
+                                LogHelper.WriteLine($"Location {location.StreetName}, {location.PostalCode} {location.City} uppdaterad med sf_id: {location.Id}");
+                            else
+                                LogHelper.WriteLine($"Location {location.StreetName} fick ingen uppdatering");
+                        }
+                        catch (Exception ex)
+                        {
+                            LogHelper.WriteLine($"Location {location.StreetName}, {location.PostalCode} {location.City} feilet: {ex.Message}");
+                        }
+
+                    }
+                }
+            }
+        }
+
         private static int UpsertLocation(SqlConnection conn, LocationRecord location)
         {
-            string byggRowId = FindExistingByggRowId(conn, location);
-            if (string.IsNullOrWhiteSpace(byggRowId))
+            if (location.LocationType != "ConsignmentStock")
             {
-                byggRowId = !string.IsNullOrWhiteSpace(location.ExternalId)
-                    ? location.ExternalId
-                    : location.Id;
 
-                using (var insert = conn.CreateCommand())
+                string byggRowId = FindExistingByggRowId(conn, location);
+                if (string.IsNullOrWhiteSpace(byggRowId))
                 {
-                    insert.CommandText = @"INSERT INTO tbl_sf_Bygg
-(bygg_row_id, externalid, locationType, CountryCode, PostalCode, City, StreetName,
- latitude, longitude, errmsg, bygg_sf_id, ExternalID__c, accountid)
-VALUES
-(@bygg_row_id, @externalid, @locationType, @CountryCode, @PostalCode, @City, @StreetName,
- @latitude, @longitude, NULL, @bygg_sf_id, @ExternalID__c, @accountid);";
-                    AddLocationParameters(insert, byggRowId, location);
-                    insert.ExecuteNonQuery();
+                    byggRowId = !string.IsNullOrWhiteSpace(location.ExternalId) ? location.ExternalId : location.Id;
+
+                    using (var insert = conn.CreateCommand())
+                    {
+                        insert.CommandText = @"INSERT INTO tbl_sf_Bygg
+                    (bygg_row_id, externalid, locationType, CountryCode, PostalCode, City, StreetName,
+                     latitude, longitude, errmsg, bygg_sf_id, ExternalID__c, accountid, updatedTime)
+                    VALUES
+                    (@bygg_row_id, @externalid, @locationType, @CountryCode, @PostalCode, @City, @StreetName,
+                     @latitude, @longitude, NULL, @bygg_sf_id, @ExternalID__c, @accountid, GETDATE());";
+                        AddLocationParameters(insert, byggRowId, location);
+                        insert.ExecuteNonQuery();
+                    }
+                    //LogHelper.WriteLine($"Inserted Location={location.Id}, bygg_row_id={byggRowId}");
+                    return 1;
                 }
-                LogHelper.WriteLine($"Inserted Location={location.Id}, bygg_row_id={byggRowId}");
-                return 1;
-            }
 
-            using (var update = conn.CreateCommand())
-            {
-                update.CommandText = @"UPDATE tbl_sf_Bygg SET
- externalid = @externalid,
- locationType = @locationType,
- CountryCode = @CountryCode,
- PostalCode = @PostalCode,
- City = @City,
- StreetName = @StreetName,
- latitude = @latitude,
- longitude = @longitude,
- errmsg = NULL,
- bygg_sf_id = @bygg_sf_id,
- ExternalID__c = @ExternalID__c,
- accountid = @accountid
-WHERE bygg_row_id = @bygg_row_id
-  AND (
-    ISNULL(externalid, '') <> ISNULL(@externalid, '') OR
-    ISNULL(locationType, '') <> ISNULL(@locationType, '') OR
-    ISNULL(CountryCode, '') <> ISNULL(@CountryCode, '') OR
-    ISNULL(PostalCode, '') <> ISNULL(@PostalCode, '') OR
-    ISNULL(City, '') <> ISNULL(@City, '') OR
-    ISNULL(StreetName, '') <> ISNULL(@StreetName, '') OR
-    ISNULL(latitude, -999999) <> ISNULL(@latitude, -999999) OR
-    ISNULL(longitude, -999999) <> ISNULL(@longitude, -999999) OR
-    errmsg IS NOT NULL OR
-    ISNULL(bygg_sf_id, '') <> ISNULL(@bygg_sf_id, '') OR
-    ISNULL(ExternalID__c, '') <> ISNULL(@ExternalID__c, '') OR
-    ISNULL(accountid, '') <> ISNULL(@accountid, '')
-  );";
-                AddLocationParameters(update, byggRowId, location);
-                int affected = update.ExecuteNonQuery();
-                if (affected > 0)
+                using (var update = conn.CreateCommand())
                 {
-                    LogHelper.WriteLine($"Oppdatert Location={location.Id}, bygg_row_id={byggRowId}");
-                    return 2;
+                    update.CommandText = @"UPDATE tbl_sf_Bygg SET
+                 externalid = @externalid,
+                 locationType = @locationType,
+                 CountryCode = @CountryCode,
+                 PostalCode = @PostalCode,
+                 City = @City,
+                 StreetName = @StreetName,
+                 latitude = @latitude,
+                 longitude = @longitude,
+                 errmsg = NULL,
+                 bygg_sf_id = @bygg_sf_id,
+                 ExternalID__c = @ExternalID__c,
+                 accountid = @accountid,
+                 updatedTime = GETDATE()
+                WHERE bygg_row_id = @bygg_row_id
+                  AND (
+                    ISNULL(externalid, '') <> ISNULL(@externalid, '') OR
+                    ISNULL(locationType, '') <> ISNULL(@locationType, '') OR
+                    ISNULL(CountryCode, '') <> ISNULL(@CountryCode, '') OR
+                    ISNULL(PostalCode, '') <> ISNULL(@PostalCode, '') OR
+                    ISNULL(City, '') <> ISNULL(@City, '') OR
+                    ISNULL(StreetName, '') <> ISNULL(@StreetName, '') OR
+                    ISNULL(latitude, -999999) <> ISNULL(@latitude, -999999) OR
+                    ISNULL(longitude, -999999) <> ISNULL(@longitude, -999999) OR
+                    errmsg IS NOT NULL OR
+                    ISNULL(bygg_sf_id, '') <> ISNULL(@bygg_sf_id, '') OR
+                    ISNULL(ExternalID__c, '') <> ISNULL(@ExternalID__c, '') OR
+                    ISNULL(accountid, '') <> ISNULL(@accountid, '')
+                  );";
+                    AddLocationParameters(update, byggRowId, location);
+                    int affected = update.ExecuteNonQuery();
+                    if (affected > 0)
+                    {
+                        LogHelper.WriteLine($"Oppdatert Location={location.Id}, bygg_row_id={byggRowId}");
+                        return 2;
+                    }
+                }
+            }
+            return 0;
+        }
+
+        private static int UpsertLocation2(SqlConnection conn, LocationRecord location)
+        {
+            if (location.LocationType != "ConsignmentStock")
+            {
+
+                string byggRowId = FindExistingByggRowId(conn, location);
+
+                if(string.IsNullOrEmpty(byggRowId))
+                {
+                    LogHelper.WriteLine($"Location {location.StreetName}, {location.PostalCode} {location.City} finns inte i tbl_sf_bygg");
+                    return 0;
+                }
+                using (var update = conn.CreateCommand())
+                {
+                    update.CommandText = $"UPDATE tbl_sf_Bygg SET bygg_sf_id='{location.Id}' WHERE bygg_row_id='{byggRowId}'";
+                    int affected = update.ExecuteNonQuery();
+                    if (affected > 0)
+                    {
+                        return 2;
+                    }
                 }
             }
             return 0;
@@ -157,20 +238,8 @@ WHERE bygg_row_id = @bygg_row_id
         {
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = @"SELECT TOP (1) bygg_row_id
-                                    FROM tbl_sf_Bygg
-                                    WHERE bygg_sf_id = @bygg_sf_id
-                                       OR (@ExternalID__c IS NOT NULL AND (
-                                           ExternalID__c = @ExternalID__c OR
-                                           externalid = @ExternalID__c OR
-                                           bygg_row_id = @ExternalID__c))
-                                       OR (@StreetAddress IS NOT NULL AND concat(@StreetAddress, '|', @City) = concat(StreetName, '|', City))
-                                    ORDER BY CASE WHEN bygg_sf_id = @bygg_sf_id THEN 0 ELSE 1 END;";
-                                                    cmd.Parameters.AddWithValue("@bygg_sf_id", location.Id);
-                                                    cmd.Parameters.AddWithValue("@ExternalID__c", DbValue(location.ExternalId));
-                                                    cmd.Parameters.AddWithValue("@StreetAddress", DbValue(location.StreetName));
-                                                    cmd.Parameters.AddWithValue("@City", DbValue(location.City));
-                                                    return cmd.ExecuteScalar()?.ToString();
+                cmd.CommandText = $"SELECT TOP (1) bygg_row_id FROM tbl_sf_Bygg WHERE StreetName='{location.StreetName}' and City='{location.City}';";
+                return cmd.ExecuteScalar()?.ToString();
             }
         }
 

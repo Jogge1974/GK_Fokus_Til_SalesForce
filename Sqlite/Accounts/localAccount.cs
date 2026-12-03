@@ -5,7 +5,7 @@ using Microsoft.Data.SqlClient;
 
 namespace MigrateFokusToSF
 {
-    static class localAccount
+    public static class localAccount
     {
 
         public static List<SfAccountLocal> GetAccountsByIdPrefix(SqlConnection conn, string prefix)

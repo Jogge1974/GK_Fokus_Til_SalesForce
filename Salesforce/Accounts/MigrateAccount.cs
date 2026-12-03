@@ -206,8 +206,8 @@ CREATE TABLE tbl_sf_user (
                 string tokenProd = SFToken.GetTokenCustomer(CustKeys);
                 string SfToken = dpUtil.RequestToken("https://login.microsoftonline.com/2ee9dc6c-c8c5-4dc5-becd-502e17631358/oauth2/v2.0/token", CustKeys.ClientId, CustKeys.ClientSecret, CustKeys.Scope, ocpkey);
                 string tokenEmp = SFToken.GetTokenEmps(EmpsKeys);
-                //var dpCustomersProd = GetAllDPCustomers(ocpkey, tokenProd, produrl, "210");
-                //SaveDPCustomers(conn, dpCustomersProd);
+                var dpCustomersProd = GetAllDPCustomers(ocpkey, tokenProd, produrl, "210");
+                SaveDPCustomers(conn, dpCustomersProd);
 
                 //SyncDpData(conn, tokenEmp, EmpsKeys, tokenEmp, produrl)
                 //Dim results = SyncLocalSfAccountsFromSalesforce(conn, connection, SfToken, produrl, ocpkey, tokenProd, CustKeys)
@@ -3726,6 +3726,7 @@ WHEN NOT MATCHED THEN INSERT (
 
             public string Industry { get; set; }
             public string Ownerid { get; set; }
+            public string IsPersonAccount { get; set; }
 
         }
         public class AccountReportRow

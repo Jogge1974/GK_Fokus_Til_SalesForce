@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Data;
 using Oracle.ManagedDataAccess.Client;
+using System.Linq;
 
 namespace MigrateFokusToSF
 {
@@ -62,6 +63,20 @@ namespace MigrateFokusToSF
             public string ProdId { get; set; }
         }
 
+        public class OracleAsset
+        {
+            public string RowId { get; set; }
+            public string Name { get; set; }
+            public string Systemnr { get; set; }
+            public string ByggRowId { get; set; }
+            public string Description { get; set; }
+            public string Parent_Row_id { get; set; }
+            public string Root_Row_id { get; set; }
+            public int Level { get; set; }
+            public string Type__c { get; set; }
+            public string Produkt { get; set; }
+            public string Status_cd { get; set; }
+        }
         public class CustomerInfo
         {
             public string Id { get; set; }
@@ -280,7 +295,7 @@ ORDER BY T19.OWNER_ASSET_NUM,
        T19.NAME as Produkt,
        T26.PROD_ID,
        T26.QTY,
-       T26.REGISTERED_DT as Opprettet,
+       COALESCE(T26.install_dt, T26.REGISTERED_DT, T26.CREATED) as Opprettet,
        T10.INTEGRATION_ID,
        T26.EFFICIENCY_RATING,
        T10.NAME as Kunde,
@@ -397,6 +412,138 @@ ORDER BY T22.OWNER_ASSET_NUM,
                             Opprettet = DbString(reader, "Opprettet"),
                             Asset_Row_ID = DbString(reader, "ASSET_ROW_ID"),
                             Systembeskrivelse2 = DbString(reader, "Systembeskrivelse2")
+                        };
+
+                        results.Add(item);
+
+                    }
+
+                }
+            }
+
+            return results;
+
+        }
+        public static List<OracleAsset> GetAssetsFromOracle(OracleConnection conn, int level, string costCenter)
+        {
+
+            var results = new List<OracleAsset>();
+
+            if (conn.State != ConnectionState.Open)
+            {
+                conn.Open();
+            }
+
+            string levelfilter = level == 0 ? " AND a.PAR_ASSET_ID IS NULL" : " AND a.PAR_ASSET_ID IS NOT NULL";
+            string costCenterfilter = !string.IsNullOrEmpty(costCenter) ? $" AND org.DEPT_NUM IN ({costCenter})" : "";
+
+            string sql = $@"SELECT
+                            a.ROW_ID,
+                            a.NAME,
+                            a.OWNER_ASSET_NUM AS Systemnr,
+                            a.PER_ADDR_ID AS BYGG_ROW_ID,
+                            a.PAR_ASSET_ID,
+                            a.ROOT_ASSET_ID,
+                            a.DESC_TEXT,
+                            p.NAME AS Produkt
+                        FROM SIEBEL.S_ASSET a
+                        JOIN SIEBEL.S_PROD_INT p ON a.PROD_ID = p.ROW_ID
+                        WHERE a.PER_ADDR_ID IN (
+                            SELECT DISTINCT aa.PER_ADDR_ID
+                            FROM SIEBEL.S_ASSET aa
+                            JOIN SIEBEL.S_AGREE_ITEM ai
+                                ON aa.ROW_ID = ai.ASSET_ID
+                            JOIN SIEBEL.S_DOC_AGREE agr
+                                ON ai.DOC_AGREE_ID = agr.ROW_ID
+                            JOIN SIEBEL.S_ORG_EXT org
+                                ON agr.ORG_INT_ID = org.PAR_ROW_ID
+                            WHERE agr.STAT_CD = 'Active'
+                                AND agr.TEST_AGREE_FLG = 'N'
+                                AND agr.CONTRACT_FLG = 'N'
+                                " + costCenterfilter + @"
+                                AND aa.PER_ADDR_ID IS NOT NULL
+                        )
+                        AND (a.STATUS_CD NOT IN ('Liquidated') OR a.STATUS_CD IS NULL) 
+                        " + levelfilter;
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var item = new OracleAsset()
+                        {
+                            RowId = DbString(reader, "ROW_ID"),
+                            Name = DbString(reader, "NAME"),
+                            Systemnr = DbString(reader, "Systemnr"),
+                            Parent_Row_id = DbString(reader, "PAR_ASSET_ID"),
+                            ByggRowId = DbString(reader, "BYGG_ROW_ID"),
+                            Root_Row_id = DbString(reader, "ROOT_ASSET_ID"),
+                            Description = DbString(reader, "DESC_TEXT"),
+                            Level = level + 1,
+                            Type__c = level == 0 ? "System" : "Component",
+                            Produkt = DbString(reader, "Produkt")
+                        };
+
+                        results.Add(item);
+
+                    }
+
+                }
+            }
+
+            return results;
+
+        }
+        public static List<OracleAsset> GetSpecialAssetsFromOracle(OracleConnection conn, int level, List<string> assets)
+        {
+
+            var results = new List<OracleAsset>();
+
+            if (conn.State != ConnectionState.Open)
+            {
+                conn.Open();
+            }
+
+            string assetlist = string.Join(",", assets.Select(a => $"'{a}'"));
+            string assetfilter = (assets != null && assets.Count > 0) ? $" WHERE a.ROW_ID IN ({assetlist})" : "";
+
+            string sql = $@"SELECT
+                            a.ROW_ID,
+                            a.NAME,
+                            a.OWNER_ASSET_NUM AS Systemnr,
+                            a.PER_ADDR_ID AS BYGG_ROW_ID,
+                            a.PAR_ASSET_ID,
+                            a.ROOT_ASSET_ID,
+                            a.DESC_TEXT,
+                            p.NAME AS Produkt,
+                            a.Status_cd
+                        FROM SIEBEL.S_ASSET a
+                        JOIN SIEBEL.S_PROD_INT p ON a.PROD_ID = p.ROW_ID
+                        " + assetfilter;
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var item = new OracleAsset()
+                        {
+                            RowId = DbString(reader, "ROW_ID"),
+                            Name = DbString(reader, "NAME"),
+                            Systemnr = DbString(reader, "Systemnr"),
+                            Parent_Row_id = DbString(reader, "PAR_ASSET_ID"),
+                            ByggRowId = DbString(reader, "BYGG_ROW_ID"),
+                            Root_Row_id = DbString(reader, "ROOT_ASSET_ID"),
+                            Description = DbString(reader, "DESC_TEXT"),
+                            Level = level + 1,
+                            Type__c = level == 0 ? "System" : "Component",
+                            Produkt = DbString(reader, "Produkt"),
+                            Status_cd = DbString(reader, "Status_cd")
                         };
 
                         results.Add(item);

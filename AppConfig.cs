@@ -269,15 +269,29 @@ namespace MigrateFokusToSF
             {
                 var dept = Settings()["Department"];
                 if (dept is null || dept["DefaultId"] is null)
-                    return "20116";
-                return dept.Value<string>("DefaultId");
+                    return "x";
+                
+                string avdeling = dept.Value<string>("DefaultId");
+                if (string.IsNullOrWhiteSpace(avdeling))
+                    return dept.Value<string>("AlleAvdelinger");
+                else
+                    return $"'{avdeling}'";
+            }
+        }
+
+        public static string AllCostCenteres
+        {
+            get
+            {
+                var dept = Settings()["Department"];
+                return dept.Value<string>("AlleAvdelinger");
             }
         }
 
         /// <summary>
-    /// API URL for valgt miljø (TEST/PROD).
-    /// / API URL for the environment.
-    /// </summary>
+        /// API URL for valgt miljø (TEST/PROD).
+        /// / API URL for the environment.
+        /// </summary>
         public static string ApiUrl(string env)
         {
             var urls = Settings()["ApiUrls"];

@@ -19,7 +19,7 @@ using static System.Runtime.InteropServices.JavaScript.JSType;
 namespace MigrateFokusToSF
 {
 
-    static class Locations1
+    public static class Locations1
     {
         public class ByggDto
         {
@@ -247,7 +247,7 @@ namespace MigrateFokusToSF
                 cmd.Parameters.AddWithValue("@CountryCode", string.IsNullOrEmpty(@record.ByggCountryCode) ? global::System.DBNull.Value : @record.ByggCountryCode);
                 cmd.Parameters.AddWithValue("@PostalCode", string.IsNullOrEmpty(@record.ByggZipcode) ? global::System.DBNull.Value : @record.ByggZipcode);
                 cmd.Parameters.AddWithValue("@City", string.IsNullOrEmpty(@record.ByggCity) ? global::System.DBNull.Value : @record.ByggCity);
-                cmd.Parameters.AddWithValue("@StreetName", string.IsNullOrEmpty(@record.ByggAddr) ? global::System.DBNull.Value : @record.ByggAddr);
+                cmd.Parameters.AddWithValue("@StreetName", string.IsNullOrEmpty(@record.ByggAddr) ? global::System.DBNull.Value : @record.ByggAddr.Replace("'","''"));
                 cmd.Parameters.AddWithValue("@latitude", (object)@record.Latitude ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("@longitude", (object)@record.Longitude ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("@errmsg", string.IsNullOrEmpty(@record.ErrMsg) ? global::System.DBNull.Value : @record.ErrMsg);
@@ -488,6 +488,61 @@ namespace MigrateFokusToSF
                                     LEFT JOIN SIEBEL.S_ADDR_PER_CUTX address_ext ON address_ext.PAR_ROW_ID = address.ROW_ID
                                     LEFT JOIN SIEBEL.S_ORG_EXT account ON account.ROW_ID = address.BILLACCT_ID
                                     WHERE address.ROW_ID = '" + rad.BYGGID + @"'";
+
+                cmd.CommandText = sql;
+
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var bygg = new ByggDto()
+                        {
+                            ByggAddr = DbString(reader, "byggaddr"),
+                            ByggCity = DbString(reader, "byggcity"),
+                            ByggZipcode = DbString(reader, "byggzipcode"),
+                            ByggCountry = DbString(reader, "byggcountry"),
+                            ByggCountryCode = GetByggCountryCode(DbString(reader, "byggcountry")),
+                            ByggKategori = DbString(reader, "byggkategori"),
+                            ByggRowId = DbString(reader, "BYGG_ROW_ID"),
+                            FP_RowId = DbString(reader, "FP_ROW_ID"),
+                            FP_Reskontro = DbString(reader, "FP_Reskontro"),
+                            Latitude = DbNullableDecimal(reader, "LATITUDE"),
+                            Longitude = DbNullableDecimal(reader, "LONGITUDE")
+                        };
+
+                        result.Add(bygg);
+                    }
+
+                }
+            }
+
+            return result;
+        }
+
+        public static List<ByggDto> GetByggNOfromOracleByAddress(OracleConnection connection, string streetaddress, string postalcode, string city)
+        {
+            var result = new List<ByggDto>();
+
+            using (var cmd = connection.CreateCommand())
+            {
+
+                string sql = @"SELECT
+                                        address.ROW_ID             AS BYGG_ROW_ID,
+                                        address.ADDR               AS byggaddr,
+                                        address.CITY               AS byggcity,
+                                        address.ZIPCODE            AS byggzipcode,
+                                        address.COUNTRY            AS byggcountry,
+                                        address_ext.PREMISE_TYPE_CD AS byggkategori,
+                                        account.ROW_ID             AS FP_ROW_ID,
+                                        account.OU_NUM_1           AS FP_Reskontro,
+                                        address.LATITUDE,
+                                        address.LONGITUDE
+                                    FROM SIEBEL.S_ADDR_PER address
+                                    LEFT JOIN SIEBEL.S_ADDR_PER_CUTX address_ext ON address_ext.PAR_ROW_ID = address.ROW_ID
+                                    LEFT JOIN SIEBEL.S_ORG_EXT account ON account.ROW_ID = address.BILLACCT_ID
+                                    WHERE Replace(address.ADDR, '''', '') = '" + streetaddress.Replace("'", "") + @"' 
+                                    AND address.ZIPCODE = '" + postalcode + @"' 
+                                    AND address.CITY = '" + city + @"'";
 
                 cmd.CommandText = sql;
 
@@ -1719,6 +1774,11 @@ namespace MigrateFokusToSF
             // LogHelper.WriteLine("Sync ferdig.")
             return byggeneRes;
         }
+        public static ResultBygg SkapaNyttByggISalesforce(SqlConnection sqlConn, string sfToken, string ocpKey, string envurl, ByggDto bygg)
+        {
+            return CreateSalesforceBygg(sqlConn, bygg, sfToken, ocpKey, envurl);
+        }
+
         public static List<SfContactModule.SfResult> RunByggSync_Oppdater_Savnede_Bygg(SqlConnection sqlConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl, Domain.Models.AvtaleRow rad)
         {
             var byggeneRes = new List<SfContactModule.SfResult>();
@@ -1746,6 +1806,24 @@ namespace MigrateFokusToSF
 
             return byggeneRes;
         }
+
+        public static void UppdateraTbl_Sf_Bygg_MedOracleData(SqlConnection conn, OracleConnection oracleConn)
+        {
+            List<JObject> byggListe = Utilities.GetDataFromSqlServer(conn, "SELECT bygg_row_id FROM Tbl_Sf_Bygg where errmsg = 'READ IN AGAIN'");
+            foreach (var bygg in byggListe)
+            {
+                string byggRowId = bygg["bygg_row_id"]?.ToString();
+                if (!string.IsNullOrEmpty(byggRowId))
+                {
+                    ByggDto byggData = GetByggNOfromOracleByByggId(oracleConn, byggRowId).FirstOrDefault();
+                    if (byggData != null)
+                    {
+                        SaveByggRecord(conn, byggData);
+                    }
+                }
+            }
+        }
+
         public static List<SfContactModule.SfResult> RunByggSync_Oppdater_Savnet_Bygg(SqlConnection sqlConn, OracleConnection oracleConn, string sfToken, string ocpKey, string envurl, string byggId)
         {
             var byggeneRes = new List<SfContactModule.SfResult>();
@@ -2160,11 +2238,11 @@ namespace MigrateFokusToSF
                 {
                     JObject sfBygg = Utilities.GetDataFromSalesforceById("Location", existing.ByggSfId, sfToken, ocpKey, envurl);
 
-                    if(sfBygg == null)
+                    if (sfBygg == null)
                     {
                         //Bygget finns ändå inte i Salesforce. Kolla med adressen
                         List<JObject> sfByggByAddress = Utilities.GetDataFromSalesforce($"select Id, ExternalId__c from Location where Name='{b.ByggAddr.Trim()}, {b.ByggZipcode.Trim()} {b.ByggCity.Trim()}'", sfToken, ocpKey, envurl);
-                        if(sfByggByAddress.Count > 0)
+                        if (sfByggByAddress.Count > 0)
                         {
                             //Bygget finns i Salesforce med samma adress. Uppdatera Bygg_sf_id
                             Utilities.PostDataToSqlServer(conn, $"update tbl_sf_bygg set Bygg_sf_id='{sfByggByAddress[0]["Id"].ToString()}', ExternalId__c='{sfByggByAddress[0]["ExternalId__c"].ToString()}' where Bygg_row_id='{b.ByggRowId}'");
@@ -2234,17 +2312,8 @@ namespace MigrateFokusToSF
 
                     var locationItem = response.compositeResponse.FirstOrDefault(x => x.referenceId == "refLocation");
 
-                    // If locationItem IsNot Nothing Then
-                    // Dim id = locationItem.body.GetProperty("id").GetString()
-                    // b.ByggSfId = id
-                    // End If
-
-                    // b.AccountId = account.Id
-                    // b.ExternalId = account.ExternalID__c
-                    // b.ErrMsg = Nothing
                     if (locationItem is not null)
                     {
-
                         // ✅ Sjekk HTTP-status per subrequest
                         if (locationItem.httpStatusCode >= 200 && locationItem.httpStatusCode < 300)
                         {
@@ -2295,11 +2364,99 @@ namespace MigrateFokusToSF
                     b.ErrMsg = ex.Message;
                 }
 
-                //Ta bort nu för att testa
-                //SaveByggRecord(conn, b);
-
+                SaveByggRecord(conn, b);
             }
             return byggene;
+        }
+
+        public static ResultBygg CreateSalesforceBygg(SqlConnection conn, ByggDto bygg, string sfToken, string ocpKey, string envurl)
+        {
+            string buildOwnerId;
+            string envStr = "Test";
+            if (envurl == "https://gk-api.azure-api.net")
+            {
+                buildOwnerId = "005Sh000005LzSDIA0";
+                envStr = "PROD";
+            }
+            else
+            {
+                // buildOwnerId = "005UB00000Gz6VhYAJ"
+                buildOwnerId = "005Sh000005LzSDIA0";
+                envStr = "TEST";
+            }
+            var byggRes = new ResultBygg();
+
+            //Account ær null hær eftersom vi inte migrerat avtalet som bygget tillhør. Vi må derfor sätta default account och externalid för bygget.
+            if (envStr == "TEST")
+            {
+                bygg.AccountId = "001UB00000XSQ7rYAH";
+                bygg.ExternalId = "A-030502";
+            }
+            else
+            {
+                bygg.AccountId = "001Sh00000g69YPIAY";
+                bygg.ExternalId = "A-013039";
+            }
+
+            try
+            {
+                LogHelper.WriteLine($"Nytt bygg i Salesforce: {bygg.ByggAddr}, {bygg.ByggZipcode} {bygg.ByggCity}");
+
+                var response = PostBuildingAsync(sfToken, bygg, buildOwnerId, ocpKey, envurl).GetAwaiter().GetResult();
+
+                var locationItem = response.compositeResponse.FirstOrDefault(x => x.referenceId == "refLocation");
+
+                if (locationItem is not null)
+                {
+                    // ✅ Sjekk HTTP-status per subrequest
+                    if (locationItem.httpStatusCode >= 200 && locationItem.httpStatusCode < 300)
+                    {
+                        JsonElement idProp;
+
+                        if (locationItem.body.TryGetProperty("id", out idProp))
+                        {
+                            bygg.ByggSfId = idProp.GetString();
+                            bygg.ErrMsg = null;
+                            byggRes.ByggSfID = bygg.ByggSfId;
+                            byggRes.ErrMsg = null;
+                        }
+                    }
+                    else
+                    {
+                        LogHelper.WriteLine($"Feil ved oppretting av bygg i Salesforce: {bygg.ByggAddr}, {bygg.ByggZipcode} {bygg.ByggCity}. HTTP-status: {locationItem.httpStatusCode}");
+                        // ❌ Salesforce returnerte feil (f.eks 400)
+                        string errorMsg = $"SF feil ({locationItem.httpStatusCode})";
+
+                        if (locationItem.body.ValueKind == JsonValueKind.Array && locationItem.body.GetArrayLength() > 0)
+                        {
+                            var firstError = locationItem.body[0];
+                            JsonElement msgProp;
+
+                            if (firstError.TryGetProperty("message", out msgProp))
+                            {
+                                errorMsg += ": " + msgProp.GetString();
+                            }
+                        }
+
+                        bygg.ErrMsg = errorMsg;
+                        byggRes.ByggSfID = null;
+                        byggRes.ErrMsg = bygg.ErrMsg;
+                    }
+                }
+                else
+                {
+                    bygg.ErrMsg = "Composite response mangler refLocation";
+                }
+            }
+
+            catch (Exception ex)
+            {
+                bygg.ErrMsg = ex.Message;
+            }
+
+            SaveByggRecord(conn, bygg);
+
+            return byggRes;
         }
 
         private static object DbValue(object value)

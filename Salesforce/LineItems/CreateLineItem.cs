@@ -680,7 +680,7 @@ WHERE T27.CVRD_ITEM_ID = T18.ROW_ID(+)
                     speciellAvtale = "and avtaleid in (" + speciellAvtale + ")";
                 }
 
-                cmd.CommandText = $"SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = '{p_dep}' {speciellAvtale}";
+                cmd.CommandText = $"SELECT * FROM tbl_sf_avtale WHERE ContractID IS NOT NULL and CostCenterId__c = {p_dep} {speciellAvtale}";
 
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -935,16 +935,11 @@ WHEN NOT MATCHED THEN INSERT (
             {
                 ln2 += 1;
 
-                //if (ln2 < 143)
+                //if (ln2 > 50)
                 //{
                 //    continue;
                 //}
 
-                //if (DateTime.UtcNow - start > TimeSpan.FromSeconds(3590d))
-                //{
-                //    token = getToken();
-                //    start = DateTime.UtcNow;
-                //}
                 // 🔄 Refresh Salesforce-token vart 25:e kontrakt
                 if (ln2 % 25 == 0)
                 {
@@ -1249,6 +1244,12 @@ WHEN NOT MATCHED THEN INSERT (
             {
                 if (ln.BILLABLE_FLG == "Y")
                 {
+                    if (ln.QTY_REQ > 1)
+                    {
+                        //Vi ska inte ha med antal øver 1
+                        ln.QTY_REQ = 1;
+                    }
+
                     var existing = GetSfContractLineItems(conn, ln.LN_ROW_ID);
                     bool missingOrEmpty = existing.Count == 0 || string.IsNullOrEmpty(existing[0].LineItemID);
 
@@ -1267,6 +1268,10 @@ WHEN NOT MATCHED THEN INSERT (
                         var prodId = GetSFProduct2Id(prodName2, token, ocpkey, apiurl);
 
                         bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)ln.QTY_REQ, (decimal)ln.EST_REV_AMT, (decimal)ln.EST_COST_AMT, prodId.Id, assetId, true);
+                        
+                        if(svar)
+                            Utilities.PostDataToSqlServer(conn, $"update tbl_sf_asset set asset_sf_id = {assetId} where asset_id = {ln.ASSET_ID}");
+
                     }
                     //string prodName = GetSfProduct(ln.T13Name, ln.Prod_Catg_CD);
                     string prodName = GetSfProductname($"{NormalizeValue(ln.T13Name)}|{NormalizeValue(ln.Prod_Catg_CD)}", conn);
@@ -1412,11 +1417,12 @@ WHEN NOT MATCHED THEN INSERT (
                 }
 
                 //Om Quantity > 1 så behøver vi kalkulera om Unit- och Costpriserna eftersom dom kommer som totalpriser
-                if (quantity > 1)
-                {
-                    unitPrice = unitPrice / quantity;
-                    costPrice = costPrice / quantity;
-                }
+                //OBS!! Ska inte gøra længre
+                //if (quantity > 1)
+                //{
+                //    unitPrice = unitPrice / quantity;
+                //    costPrice = costPrice / quantity;
+                //}
 
                 var rec = obj["records"][0];
 
@@ -1441,14 +1447,10 @@ WHEN NOT MATCHED THEN INSERT (
                         return false;
                     }
                 }
-
-
-                else if (sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice && sfActualQuantity == quantity && sfActualCost == costPrice)
+                else if (sfAssetId == assetId && sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice && sfActualQuantity == quantity && sfActualCost == costPrice)
                 //else if (sfAssetId == assetId && sfQuantity == quantity && sfUnitPrice == unitPrice && (sfProduct ?? "") == (productid ?? "") && sfCostPrice == costPrice)
                 {
-
                     return false;
-
                 }
 
                 if((sfProduct ?? "") != (productid ?? ""))
@@ -1523,8 +1525,12 @@ WHEN NOT MATCHED THEN INSERT (
 
             var existing = GetSfContractLineItems(conn, cost.LN_ROW_ID);
 
+            if(cost.QTY_REQ > 1)
+                cost.QTY_REQ = 1;
+
             if (existing.Count > 0 && !string.IsNullOrEmpty(existing[0].LineItemID))
             {
+                Utilities.PostDataToSqlServer(conn, $"update tbl_sf_ContractLineItems set errormsg=null where LN_ROW_ID='{cost.LN_ROW_ID}'");
 
                 report.Add(new ContractLineItemReport()
                 {
@@ -1540,7 +1546,7 @@ WHEN NOT MATCHED THEN INSERT (
                     lv1_prodcat = ln.Prod_Catg_CD,
                     lv1_fabric = ln.FABRIC_CD,
                     lv2_cost = cost.totalcost,
-                    lv2_qty = cost.QTY_REQ,
+                    lv2_qty = 1, //cost.QTY_REQ,
                     lv2_totcost = cost.totalcost,
                     lv2_id = cost.ROW_ID,
                     lv2_name = cost.T13Name,
@@ -1562,6 +1568,9 @@ WHEN NOT MATCHED THEN INSERT (
                 var prodId = GetSFProduct2Id(prodName2, token, ocpkey, apiurl);
                 Debug.Print($"LineItem: {ln.T13Name}|{ln.Prod_Catg_CD}|{cost.T13Name} -> ({cost.T13Name}|{ln.Prod_Catg_CD}) {prodName2} {prodId.Id} ");
                 bool svar = CheckAndPatchContractLineItem(apiurl, token, ocpkey, existing[0].LineItemID, (decimal)cost.QTY_REQ, (decimal)cost.totalcost, (decimal)cost.costprassignment, prodId.Id, assetId, false);
+
+                if (svar)
+                    Utilities.PostDataToSqlServer(conn, $"update tbl_sf_ContractLineItems set assetid='{assetId}', locationId='{tbl_sf_asset.LocationId}', cost={cost.totalcost}, qty={cost.QTY_REQ} where LN_ROW_ID='{existing[0].LN_ROW_ID}'");
                 return report;
             }
 
@@ -1586,7 +1595,7 @@ WHEN NOT MATCHED THEN INSERT (
                         lv1_ponum = ln.OWNER_ASSET_NUM,
                         lv1_fabric = ln.T13Type,
                         lv2_cost = cost.totalcost,
-                        lv2_qty = cost.QTY_REQ,
+                        lv2_qty = 1, //cost.QTY_REQ,
                         lv2_totcost = cost.totalcost2,
                         lv2_id = cost.ROW_ID,
                         lv2_name = cost.T13Name,
@@ -1623,6 +1632,11 @@ WHEN NOT MATCHED THEN INSERT (
             string prodName = "";
             if (cost is null)
             {
+                if ((int)cost.QTY_REQ > 1)
+                {
+                    //OBS!! Hær ska inte antal få vara STØRRE æn 1. Kontrollera list- och unitPrice så att det visar totalresultatet
+                    cost.QTY_REQ = cost.QTY_REQ;
+                }
                 listprice = (double)ln.Costprice;
                 unitPrice = (double)ln.EST_REV_AMT;
                 T13Name = ln.T13Name;
@@ -1637,6 +1651,11 @@ WHEN NOT MATCHED THEN INSERT (
             }
             else
             {
+                if ((int)cost.QTY_REQ > 1)
+                {
+                    //OBS!! Hær ska inte antal få vara STØRRE æn 1. Kontrollera list- och unitPrice så att det visar totalresultatet
+                    cost.QTY_REQ = cost.QTY_REQ;
+                }    
                 T13Name = cost.T13Name;
                 listprice = (double)cost.costprassignment;
                 unitPrice = (double)cost.totalcost;

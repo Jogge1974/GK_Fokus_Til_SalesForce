@@ -41,7 +41,7 @@ namespace MigrateFokusToSF
             LogHelper.WriteLine($"=== AvtaleRapport for koststed {dep} (kun telling – oppretter ingenting) ===");
 
             // 1. Avtaler fra Fokus (samme kilde som ProcessAvtaler bruker)
-            var avtaler = GetOracleContactData.GetAvtalerNOfromOracle(connection, new[] { dep });
+            var avtaler = GetOracleContactData.GetAvtalerNOfromOracle(connection, dep);
             res.Avtaler = avtaler.Count;
             LogHelper.WriteLine($"Avtaler i Fokus:            {res.Avtaler}");
 

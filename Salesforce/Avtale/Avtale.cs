@@ -1,5 +1,5 @@
 using Microsoft.Data.SqlClient;
-using Newtonsoft.Json.Linq;
+using MigrateFokusToSF.Domain.Models;
 using Oracle.ManagedDataAccess.Client;
 using SalesForce;
 using System;
@@ -187,7 +187,7 @@ namespace MigrateFokusToSF
 
         }
 
-        public static SfResult UpdateSFAvtaleAsync(SqlConnection conn, OracleConnection connection, string AvtaleID, string prodUrl, string ocpKey, string tokenProj, MigrateAccount.SfAccount account, string sfToken, string contactid)
+        public static SfResult UpdateSFAvtaleAsyncOriginal(SqlConnection conn, OracleConnection connection, string AvtaleID, string prodUrl, string ocpKey, string tokenProj, MigrateAccount.SfAccount account, string sfToken, string contactid)
         {
             var UpdRes = new SfResult();
             var fkAvtaler = GetOracleContactData.GetAvtalerNOfromOracleByAvtaleId(connection, AvtaleID);
@@ -246,7 +246,7 @@ namespace MigrateFokusToSF
                         @record.PaymentMethod__c = b.PrePaid == "Y" ? "In Advance" : "After";
                     }
 
-                    if(b.AGREE_CD != null && b.AGREE_CD == "Subscription")
+                    if (b.AGREE_CD != null && b.AGREE_CD == "Subscription")
                     {
                         @record.ContractType__c = "Subscription";
                     }
@@ -293,8 +293,8 @@ namespace MigrateFokusToSF
                                 changes = true;
                             }
                         }
-                        if (changes) 
-                        { 
+                        if (changes)
+                        {
                             var svar = PatchServiceContractAsync2(sfToken, salesforceAvtale, ocpKey, prodUrl).GetAwaiter().GetResult();
                         }
                     }
@@ -304,7 +304,7 @@ namespace MigrateFokusToSF
                     {
                         var dp = GetDpProjectByProjectId(conn, b.PO_NUM.Replace("2-", ""), b.GK_SELSKAP);
 
-                            var @record = new SfAvtaleRecord()
+                        var @record = new SfAvtaleRecord()
                         {
                             AvtaleId = b.AVTALEID,
                             ContactId = contactid,
@@ -339,6 +339,149 @@ namespace MigrateFokusToSF
                 }
 
             }
+            return UpdRes;
+        }
+
+
+        public static SfResult UpdateSFAvtaleAsync(SqlConnection conn, OracleConnection connection, AvtaleRow avtale, string prodUrl, string ocpKey, string tokenProj, MigrateAccount.SfAccount account, string sfToken, string contactid)
+        {
+            var UpdRes = new SfResult();
+
+            var existing = GetSfAvtaleRecord(conn, avtale.AVTALEID);
+
+            if (existing is null || string.IsNullOrEmpty(existing.ContractID))
+            {
+                var dp = GetDpProjectByProjectId(conn, avtale.PO_NUM.Replace("2-", ""), avtale.GK_SELSKAP);
+
+                var sfUser = MigrateAccount.Get_SFUser(avtale.KAM2, conn);
+                string ownerId = sfUser is not null ? sfUser.Sf_UserId : null;
+
+                var @record = new SfAvtaleRecord()
+                {
+                    AvtaleId = avtale.AVTALEID,
+                    Name = avtale.AvtaleNavn,
+                    AccountId = account.Id,
+                    ContactId = contactid,
+                    CostCenterId__c = avtale.DEPNO,
+                    OwnerId = ownerId,
+                    OrderNumber__c = avtale.PO_NUM.Replace("2-", ""),
+                    ByggId = avtale.BYGGID
+                };
+
+                if (dp is not null)
+                {
+                    @record.StartDate = DateTime.Parse(dp.DateFrom).ToString("yyyy-MM-dd");
+                }
+                else
+                {
+                    @record.ErrMsg = "No DP Project match";
+                }
+
+                if (avtale.PriceType == "Y")
+                {
+                    @record.InvoicingMethod__c = "T&M";
+                    @record.PaymentMethod__c = null;
+                }
+                else if (avtale.PriceType == "N")
+                {
+                    @record.InvoicingMethod__c = "Fixed Price";
+                    @record.PaymentMethod__c = avtale.PrePaid == "Y" ? "In Advance" : "After";
+                }
+
+                if (avtale.AGREE_CD != null && avtale.AGREE_CD == "Subscription")
+                {
+                    @record.ContractType__c = "Subscription";
+                }
+
+                var result = PostServiceContractAsync(sfToken, @record, ocpKey, prodUrl).GetAwaiter().GetResult();
+
+                @record.ContractID = result.RowId;
+                @record.ErrMsg = result.ErrorMsg;
+                UpdRes.SfId = result.RowId;
+                LogHelper.WriteLine($" -- Avtalen opprettet.: {result.ErrorMsg}");
+
+
+                SaveSfAvtaleRecord(conn, @record).GetAwaiter().GetResult();
+            }
+
+            else
+            {
+                var salesforceAvtale = GetServiceContractByIdAsync(sfToken, existing.ContractID, ocpKey, prodUrl).GetAwaiter().GetResult();
+
+                if (salesforceAvtale is not null)
+                {
+                    bool changes = false;
+                    if (avtale.PriceType == "Y" && salesforceAvtale.InvoicingMethod__c != "T&M")
+                    {
+                        salesforceAvtale.InvoicingMethod__c = "T&M";
+                        salesforceAvtale.PaymentMethod__c = null;
+                        changes = true;
+                    }
+                    else if (avtale.PriceType == "N" && salesforceAvtale.InvoicingMethod__c != "Fixed Price")
+                    {
+                        salesforceAvtale.InvoicingMethod__c = "Fixed Price";
+                        salesforceAvtale.PaymentMethod__c = avtale.PrePaid == "Y" ? "In Advance" : "After";
+                        changes = true;
+                    }
+                    else if (avtale.PriceType == "N" && salesforceAvtale.InvoicingMethod__c == "Fixed Price")
+                    {
+                        if (avtale.PrePaid == "Y" && salesforceAvtale.PaymentMethod__c != "In Advance")
+                        {
+                            salesforceAvtale.PaymentMethod__c = "In Advance";
+                            changes = true;
+                        }
+                        else if (avtale.PrePaid == "N" && salesforceAvtale.PaymentMethod__c != "After")
+                        {
+                            salesforceAvtale.PaymentMethod__c = "After";
+                            changes = true;
+                        }
+                    }
+                    if (changes)
+                    {
+                        var svar = PatchServiceContractAsync2(sfToken, salesforceAvtale, ocpKey, prodUrl).GetAwaiter().GetResult();
+                    }
+                }
+
+
+                if (existing.ContactId is null || string.IsNullOrEmpty(existing.ByggId))
+                {
+                    var dp = GetDpProjectByProjectId(conn, avtale.PO_NUM.Replace("2-", ""), avtale.GK_SELSKAP);
+
+                    var @record = new SfAvtaleRecord()
+                    {
+                        AvtaleId = avtale.AVTALEID,
+                        ContactId = contactid,
+                        AccountId = account.Id,
+                        Name = avtale.AvtaleNavn,
+                        CostCenterId__c = avtale.DEPNO,
+                        OwnerId = MigrateAccount.Get_SFUser(avtale.KAM2, conn).Sf_UserId,
+                        OrderNumber__c = avtale.PO_NUM.Replace("2-", ""),
+                        ErrMsg = null,
+                        ContractID = existing.ContractID,
+                        StartDate = dp is not null && !string.IsNullOrEmpty(dp.DateFrom) ? DateTime.Parse(dp.DateFrom).ToString("yyyy-MM-dd") : existing.StartDate,
+                        Term = existing.Term,
+                        ByggId = avtale.BYGGID
+                    };
+                    if (dp is not null)
+                    {
+                        @record.StartDate = DateTime.Parse(dp.DateFrom).ToString("yyyy-MM-dd");
+                    }
+                    else
+                    {
+                        @record.ErrMsg = "No DP Project match";
+                    }
+                    if (contactid is null)
+                    {
+                        Debug.Print("ding");
+                    }
+                    LogHelper.WriteLine($"  -- Avtalen oppdater med mangelende contact.: {contactid}");
+                    SaveSfAvtaleRecord(conn, @record).GetAwaiter().GetResult();
+                }
+                UpdRes.SfId = existing.ContractID;
+                LogHelper.WriteLine("  -- Avtalen finnes allerede fra før");
+            }
+
+
             return UpdRes;
         }
         public static SfAvtaleRecord GetSfAvtaleRecord(SqlConnection conn, string avtaleId)
